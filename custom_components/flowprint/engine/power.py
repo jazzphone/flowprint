@@ -4,6 +4,9 @@ A washer or dishwasher fills while its circuit draws power. Given every power se
 (Home Assistant keeps that as long-term statistics, cheaply), a sensor is on when its peak is well above its usual
 floor. For each fixture, the share of its uses that start while a sensor is on is compared with the house's uses: a
 sensor on for most of one fixture's uses, far more than chance, is that fixture's machine.
+
+Only fixtures a machine could be are matched: not a toilet, a shower or a bath. A water heater's power runs with every
+shower, and a bedroom's circuit with the toilet its guest uses, but neither is a machine filling with water.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ ABOVE_W = 30.0  # on: this many watts over its floor, or half its floor again, w
 MIN_SHARE = 0.6
 MIN_Z = 4.0
 MIN_USES = 8
+NOT_MACHINES = frozenset({"toilet", "shower", "bath"})
 
 
 @dataclass(slots=True)
@@ -43,7 +47,8 @@ def scan(book: Book, peaks: dict[str, list[tuple[float, float]]]) -> list[PowerM
         return []
     by_fixture: dict[str, list] = {}
     for r in records:
-        if r.fixture:
+        fx = book.fixtures.get(r.fixture) if r.fixture else None
+        if fx is not None and fx.kind not in NOT_MACHINES:
             by_fixture.setdefault(r.fixture, []).append(r)
     out = []
     for eid, rows in peaks.items():

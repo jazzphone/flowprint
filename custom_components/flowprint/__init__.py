@@ -47,6 +47,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) -
     return ok
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) -> None:
+    """Flowprint removed: its uses and fixtures go with it."""
+    from homeassistant.helpers.storage import Store
+
+    from .const import STORE_VERSION
+
+    await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+
+
 async def _options_changed(hass: HomeAssistant, entry: FlowprintConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 

@@ -322,7 +322,7 @@ async def test_configure_scans_the_power_sensors(hass: HomeAssistant, hass_stora
         start = min(r.start for r in fp.book.records) + 3600 + i * 3600 * 4
         fp.book.add(Use(start=start, end=start + 30, flow=flow, peak=flow, volume=flow / 2))
     fp.book.regroup()
-    starts = sorted(r.start for r in fp.book.records if r.flow > 2 * GPM)
+    starts = sorted(r.start for r in fp.book.records if r.flow < 2 * GPM)  # the washer runs with the faucet-like fills
     first = min(r.start for r in fp.book.records)
     span = max(r.end for r in fp.book.records) - first
     peaks = [(t, 400.0 if any(s - 600 <= t <= s + 300 for s in starts) else 3.0)
@@ -338,4 +338,11 @@ async def test_configure_scans_the_power_sensors(hass: HomeAssistant, hass_stora
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"rooms": []})
     assert result["step_id"] == "appliances"
     assert "sensor.washer_power" in result["description_placeholders"]["found"]
-    assert "Hall Toilet" in result["description_placeholders"]["found"]
+    assert "Faucet" in result["description_placeholders"]["found"]
+
+
+async def test_removing_flowprint_deletes_its_uses_and_fixtures(hass: HomeAssistant, hass_storage) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"{DOMAIN}.{ENTRY_ID}" not in hass_storage

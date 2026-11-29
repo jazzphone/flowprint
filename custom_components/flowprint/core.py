@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -428,9 +429,14 @@ async def power_peaks(hass: HomeAssistant, days: float) -> dict[str, list[tuple[
     from homeassistant.components.recorder.statistics import statistics_during_period
     from homeassistant.const import UnitOfPower
 
+    def heater(st) -> bool:  # a water heater's power follows hot water, not a machine's fills
+        words = set(re.split(r"[^a-z0-9]+", f"{st.entity_id} {st.attributes.get('friendly_name', '')}".lower()))
+        return {"water", "heater"} <= words
+
     ids = {
         st.entity_id for st in hass.states.async_all("sensor")
         if st.attributes.get("device_class") == "power" and st.attributes.get("state_class") == "measurement"
+        and not heater(st)
     }
     if not ids:
         return {}

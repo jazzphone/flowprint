@@ -153,6 +153,10 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   - Fixtures' devices get no suggested area: their names carry the room, and Home Assistant would put the area in
     front of the entity ids again.
 
+- **0.2.1.** The power scan matches only fixtures a machine could be (not toilets, showers or baths) and skips water
+  heaters' power: on a real house it had offered the water heater (it runs with every shower) and a bedroom's circuit
+  (with the guest toilet). Removing Flowprint deletes its stored uses and fixtures.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

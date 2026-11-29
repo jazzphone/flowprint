@@ -203,3 +203,14 @@ def test_the_power_scan_finds_the_circuit_that_runs_with_a_fixtures_uses():
     (m,) = scan(book, {"sensor.washer_power": washer, "sensor.fridge_power": fridge})
     assert m.entity_id == "sensor.washer_power" and m.share > 0.9 and 30 <= m.on_above <= 40
     assert book.fixtures[m.fixture_id].kind == "faucet"
+
+
+def test_the_power_scan_skips_a_circuit_that_runs_with_showers_or_toilets():
+    book = house()
+    end = max(r.end for r in book.records)
+    showers = [r for r in book.records if r.duration > 300]
+    heater, t = [], T0 - 3600
+    while t < end + 3600:  # a water heater: on with every shower
+        heater.append((t, 4000.0 if any(r.start - 300 <= t <= r.end + 300 for r in showers) else 2.0))
+        t += 300
+    assert scan(book, {"sensor.water_heater_power": heater}) == []
