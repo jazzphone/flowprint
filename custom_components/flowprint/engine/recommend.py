@@ -217,3 +217,13 @@ def accept_sure(book: Book, hints: Hints | None, fixture_ids: list[str]) -> list
             continue
         done.append(rec)
     return done
+
+
+def plan_sure(book: Book, hints: Hints | None, fixture_ids: list[str]) -> list[tuple[str, Recommendation]]:
+    """What accepting the sure recommendations will do, each as it will be done: in order, each after the ones before
+    it. Two candidates that are one kitchen faucet read "Keep it as Kitchen Faucet", then "Add it to Kitchen Faucet".
+    Worked out on a copy of the book; the book itself is left as it is. Each comes back with the candidate's name."""
+    copy = Book.from_dict(book.to_dict(), keep_days=book.keep_days)
+    names = {fid: copy.fixtures[fid].name for fid in fixture_ids if fid in copy.fixtures}
+    return [(names[rec.fixture_id], rec) for rec in accept_sure(copy, hints, fixture_ids)]
+

@@ -214,3 +214,18 @@ def test_the_power_scan_skips_a_circuit_that_runs_with_showers_or_toilets():
         heater.append((t, 4000.0 if any(r.start - 300 <= t <= r.end + 300 for r in showers) else 2.0))
         t += 300
     assert scan(book, {"sensor.water_heater_power": heater}) == []
+
+
+def test_the_sure_list_reads_as_it_will_be_done_and_leaves_the_book_alone():
+    from flowprint_engine import plan_sure
+
+    book = house()
+    for u in uses(25, 0.6, 140, 4, at=3 * 10**6):  # the kitchen faucet used another way: a second candidate
+        book.add(u, ctx("Kitchen", hot=0.08))
+    book.regroup()
+    before = book.to_dict()
+    plan = plan_sure(book, None, list(book.fixtures))
+    kitchen = [rec.text for _, rec in plan if "Kitchen Faucet" in rec.text]
+    assert kitchen == ["Keep it as Kitchen Faucet", "Add it to Kitchen Faucet"]
+    assert book.to_dict() == before
+    assert [rec.text for rec in accept_sure(book, None, list(book.fixtures))] == [rec.text for _, rec in plan]

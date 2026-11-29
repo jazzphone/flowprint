@@ -48,7 +48,7 @@ from .const import (
     WET_AREA_WORDS,
 )
 from .core import is_fan, power_peaks, room_of
-from .engine import GPM, KINDS, FixtureError, accept_sure, apply, recommend
+from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recommend
 from .engine.fixtures import KIND_NAMES
 from .engine.power import scan
 
@@ -387,7 +387,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         candidates = self._candidates()
         if not candidates:
             return self.async_abort(reason="nothing_to_review")
-        sure = [rec for fid in candidates if (rec := recommend(fp.book, fid, fp.hints)).confidence == "high"]
+        sure = plan_sure(fp.book, fp.hints, candidates)  # in the order they'll be done, each after the ones before
         if not sure:
             self._queue = candidates[:REVIEW_PER_VISIT]
             self._done = 0
@@ -401,7 +401,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             step_id="review", data_schema=schema,
             description_placeholders={
                 "count": str(len(sure)), "others": str(len(candidates) - len(sure)),
-                "sure": "\n".join(f"- {fp.book.fixtures[r.fixture_id].name}: {r.text}" for r in sure),
+                "sure": "\n".join(f"- {name}: {rec.text}" for name, rec in sure),
             },
         )
 

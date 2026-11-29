@@ -157,6 +157,10 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   heaters' power: on a real house it had offered the water heater (it runs with every shower) and a bedroom's circuit
   (with the guest toilet). Removing Flowprint deletes its stored uses and fixtures.
 
+- **0.2.2.** The review's sure list is worked out in the order it will be done, on a copy of the book: two
+  candidates that are one kitchen faucet read "Keep it as Kitchen Faucet", then "Add it to Kitchen Faucet", not
+  "Keep it as Kitchen Faucet" twice.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
