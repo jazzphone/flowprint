@@ -532,15 +532,26 @@ async def test_teaching_an_appliance_counts_every_fill_until_its_time_is_up(hass
     assert ev.data["uses"] == 3 and entry.runtime_data.book.fixtures[ev.data["fixture_id"]].kind == "appliance"
 
 
-async def test_each_kept_fixture_has_a_teach_button(hass: HomeAssistant, hass_storage, freezer) -> None:
+async def test_each_kept_fixture_has_a_teach_button(hass: HomeAssistant, hass_storage, freezer, monkeypatch) -> None:
+    from homeassistant.components import persistent_notification
+
+    said = []
+    monkeypatch.setattr(persistent_notification, "async_create",
+                        lambda hass_, message, title=None, notification_id=None: said.append((title, message)))
     entry = await setup(hass, hass_storage, book_with(kept=True))
     assert hass.states.get("button.hall_toilet_teach") is not None
     taught = async_capture_events(hass, "flowprint_taught")
     await hass.services.async_call("button", "press", {"entity_id": "button.hall_toilet_teach"}, blocking=True)
     assert entry.runtime_data.teaching["fixture_id"] == "f1"
+    assert said[-1][0] == "Flowprint is learning Hall Toilet" and "Run **Hall Toilet** now" in said[-1][1]  # a button can't show a window
     await flush(hass, freezer)
     (ev,) = taught
     assert ev.data["fixture_id"] == "f1" and ev.data["uses"] == 1 and entry.runtime_data.last_use.pinned
+    assert said[-1][0] == "Flowprint learned Hall Toilet" and "gal/min for" in said[-1][1]
+    # not their water: Forget last lesson puts the use back where Flowprint had it
+    rec = entry.runtime_data.last_use
+    await hass.services.async_call("button", "press", {"entity_id": "button.flowprint_forget_last_lesson"}, blocking=True)
+    assert not rec.pinned
 
 
 # --- 0.2.8: what's in each room ---------------------------------------------------------------------------------------

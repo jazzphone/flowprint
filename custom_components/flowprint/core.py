@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature, UnitOfVolumeFlowRate
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
@@ -28,6 +29,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import VolumeFlowRateConverter
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
     CONF_APPLIANCES,
@@ -65,6 +67,7 @@ from .const import (
     TIMELINE_KEEP_S,
 )
 from .engine import (
+    GPM,
     Alert,
     ApplianceHint,
     Book,
@@ -309,7 +312,7 @@ class Flowprint:
             async_dispatcher_send(self.hass, f"{SIGNAL_LIVE}_{self.entry.entry_id}")
 
     def teach(self, t: float, fixture_id: str | None = None, name: str | None = None, kind: str | None = None,
-              minutes: float | None = None, appliance: bool = False) -> None:
+              minutes: float | None = None, appliance: bool = False, announce: bool = False) -> None:
         """Wait for the water to start, and learn the use that follows as this fixture (or a new one by this name). An
         appliance fills many times: every run that starts within `minutes` is its, until then or stop_teaching."""
         if fixture_id is not None and fixture_id not in self.book.fixtures:
@@ -324,9 +327,23 @@ class Flowprint:
         self.teaching = {"fixture_id": fixture_id, "name": name, "kind": kind, "since": t,
                          "until": t + 60.0 * min(wait, TEACH_APPLIANCE_MAX_MIN), "once": not appliance,
                          "uses": 0, "liters": 0.0, "seconds": 0.0, "clean": True,
-                         "floor": now, "started_at": None}
+                         "floor": now, "started_at": None, "announce": announce}
         self._live_shown = None
         self.live_changed(t)
+        if announce:  # (from a button or an action: nothing else on screen says what's happening)
+            what = self.book.fixtures[fixture_id].name if fixture_id else name
+            self._notify(f"Flowprint is learning {what}", (
+                f"Run **{what}** now, the way you usually do, and nothing else"
+                + (": every fill in the next " + str(int(wait)) + " minutes counts." if appliance else
+                   ". Flowprint starts when the water does (within 2 minutes) and learns it when the water stops.")))
+
+    def _notify(self, title: str, message: str) -> None:
+        persistent_notification.async_create(self.hass, message, title=title, notification_id=f"{DOMAIN}_teach")
+
+    def _flow_words(self, lpm: float | None) -> str:
+        gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
+        v = (lpm or 0.0) / (GPM if gal else 1.0)
+        return f"{v:.1f} {'gal' if gal else 'L'}/min"
 
     def flow_now(self) -> float:
         """What the meter reads now (L/min)."""
@@ -385,6 +402,15 @@ class Flowprint:
             "clean": tc["clean"], "at": dt_util.utc_from_timestamp(t).isoformat(),
         }
         self.hass.bus.async_fire(EVENT_TAUGHT, dict(self.last_taught))
+        if tc.get("announce"):
+            what = self.last_taught["fixture"]
+            if not tc["uses"]:
+                self._notify(f"Flowprint learned nothing for {what}", "No water ran in time. Press Teach again when you're ready.")
+            else:
+                self._notify(f"Flowprint learned {what}", (
+                    f"{self._flow_words(self.last_taught['flow_lpm'])} for {self.last_taught['seconds']} s."
+                    + ("" if tc["clean"] else " Something else ran at the same time: it learned the larger of the two.")
+                    + " Not your water? Press **Forget last lesson** on the Flowprint device."))
         self.save()
         self.changed(fixtures=True)
         self._live_shown = None

@@ -125,7 +125,7 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, "teach",
         live(lambda fp, d, t: fp.teach(t, d.get("fixture_id"), d.get("name"), d.get("kind"), d.get("minutes"),
-                                       d.get("appliance", False))),
+                                       d.get("appliance", False), announce=True)),
         vol.Schema({
             vol.Optional("fixture_id"): cv.string, vol.Optional("name"): cv.string, vol.Optional("kind"): vol.In(KINDS),
             vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=240)),

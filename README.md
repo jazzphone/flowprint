@@ -227,7 +227,8 @@ lesson starts when the meter's reading **rises** after you pick it (even while i
 ran before), and learns only the water from that rise.
 
 **Teach a fixture** from anywhere else when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
-or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use
+or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. A notification says
+it's learning, then what it learned; **Forget last lesson** (on the Flowprint device) undoes it. Flowprint waits 2 minutes for the water to start and learns the use
 that follows as that fixture: a new one is kept straight away. For an appliance, set `appliance: true`: every fill
 in the next 90 minutes (or the minutes you give) is its, until `flowprint.stop_teaching`. `flowprint_taught` fires
 when it's done, with what it learned, and `clean: false` if something else ran at the same time (run it again).

@@ -21,7 +21,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FlowprintConfigEntry, add: AddConfigEntryEntitiesCallback
 ) -> None:
     fp = entry.runtime_data
-    add([ClearLeaks(fp)])
+    add([ClearLeaks(fp), ForgetLesson(fp)])
     have: set[str] = set()
 
     @callback
@@ -62,6 +62,22 @@ class Teach(FixtureEntity, ButtonEntity):
     async def async_press(self) -> None:
         fx = self.fp.book.fixtures.get(self.fid)
         try:
-            self.fp.teach(dt_util.utcnow().timestamp(), self.fid, appliance=fx is not None and fx.kind == "appliance")
+            self.fp.teach(dt_util.utcnow().timestamp(), self.fid, appliance=fx is not None and fx.kind == "appliance",
+                          announce=True)
+        except FixtureError as err:
+            raise ServiceValidationError(str(err)) from err
+
+
+class ForgetLesson(FlowprintEntity, ButtonEntity):
+    """The last lesson learned someone else's water: undo it."""
+
+    _attr_translation_key = "forget_lesson"
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "forget_lesson")
+
+    async def async_press(self) -> None:
+        try:
+            self.fp.forget_lesson()
         except FixtureError as err:
             raise ServiceValidationError(str(err)) from err

@@ -294,6 +294,9 @@
       },
       "teach": {
         "name": "Teach"
+      },
+      "forget_lesson": {
+        "name": "Forget last lesson"
       }
     },
     "select": {
