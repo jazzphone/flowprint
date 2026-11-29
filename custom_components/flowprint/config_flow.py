@@ -509,9 +509,10 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         if getattr(self.config_entry, "runtime_data", None) is None:
             return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
         fp = self._fp()
-        if fp.splitter.running and fp.teaching is not None and (fp.splitter.run_start or 0) >= fp.teaching["since"] - 2:
+        began = fp.teach_started(dt_util.utcnow().timestamp())
+        if began is not None:  # the water rose: the countdown starts from when it did
             self._task = None
-            self._tw["start"] = fp.splitter.run_start or dt_util.utcnow().timestamp()
+            self._tw["start"] = began
             return self.async_show_progress_done(next_step_id="teach_hold" if self._tw["hold"] else "teach_off")
         if fp.teaching is None or dt_util.utcnow().timestamp() > fp.teaching["until"]:  # the 2 minutes ran out
             self._task = None

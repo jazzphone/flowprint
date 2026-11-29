@@ -58,6 +58,8 @@ from .const import (
     SIGNAL_UPDATE,
     STORE_VERSION,
     TEACH_APPLIANCE_MAX_MIN,
+    TEACH_RISE_LPM,
+    TEACH_START_SLACK_S,
     TEACH_WAIT_MIN,
     TICK_S,
     TIMELINE_KEEP_S,
@@ -276,6 +278,7 @@ class Flowprint:
         if report:  # keeps a steady run from looking like a lost sensor; adds no change of its own
             self.splitter.touch(reading.t)
             return
+        self.teach_started(reading.t)  # (the lesson's water: watched with every reading, the walk-through open or not)
         if (run := self.splitter.feed(reading)) is not None:
             self._take_run(run)
         self.live_changed(reading.t)
@@ -317,11 +320,36 @@ class Flowprint:
             kind = kind or "appliance"
         wait = minutes if minutes else (90 if appliance else TEACH_WAIT_MIN)
         self._lesson = None
+        now = self.flow_now()
         self.teaching = {"fixture_id": fixture_id, "name": name, "kind": kind, "since": t,
                          "until": t + 60.0 * min(wait, TEACH_APPLIANCE_MAX_MIN), "once": not appliance,
-                         "uses": 0, "liters": 0.0, "seconds": 0.0, "clean": True}
+                         "uses": 0, "liters": 0.0, "seconds": 0.0, "clean": True,
+                         "floor": now, "started_at": None}
         self._live_shown = None
         self.live_changed(t)
+
+    def flow_now(self) -> float:
+        """What the meter reads now (L/min)."""
+        st = self.hass.states.get(self.flow_sensor)
+        return (to_lpm(st) or 0.0) if st is not None else 0.0
+
+    def teach_started(self, t: float) -> float | None:
+        """When the lesson's water started: the meter rose by TEACH_RISE_LPM above the lowest it read since the lesson
+        began (or the water started from nothing after it). None while it hasn't (and once the 2 minutes are up)."""
+        tc = self.teaching
+        if tc is None:
+            return None
+        if tc["started_at"] is not None:
+            return tc["started_at"]
+        if t > tc["until"]:
+            return None
+        level = self.flow_now()
+        tc["floor"] = min(tc["floor"], level)
+        fresh = self.splitter.running and (self.splitter.run_start or 0) >= tc["since"] - 2
+        if fresh or level >= tc["floor"] + TEACH_RISE_LPM:
+            tc["started_at"] = (self.splitter.run_start if fresh else None) or t
+            self._live_shown = None
+        return tc["started_at"]
 
     def stop_teaching(self, t: float) -> None:
         if self.teaching is not None:
@@ -397,15 +425,19 @@ class Flowprint:
         label, self.live_label = self.live_label, None
         if label is not None and run.uses and label["run"] == run.start:
             label["use"] = next((u for u in run.uses if u.start <= label["at"] <= u.end), max(run.uses, key=lambda u: u.duration))
-        # (teaching: the run's longest use is the fixture's; anything running beside it makes the lesson less clean)
-        # (only water that started after the teaching did: a use already running, someone else's, is no lesson)
-        tc = self.teaching if (self.teaching is not None and run.uses and self.teaching["since"] - 2 <= run.start
-                               <= self.teaching["until"]) else None
-        taught = max(run.uses, key=lambda u: u.volume) if tc is not None else None
-        if tc is not None:
-            label = None
-            if len(run.uses) > 1:
-                tc["clean"] = False
+        # (teaching: of the run's uses that started when the lesson's water did, the biggest is the fixture's -- not
+        # the tail of someone else's water the meter was still easing off from; anything beside it makes it less clean)
+        tc, taught = None, None
+        if self.teaching is not None and run.uses and (rose := self.teach_started(run.end)) is not None:
+            mine = [u for u in run.uses if u.start >= rose - TEACH_START_SLACK_S and u.start <= self.teaching["until"]]
+            if not mine:  # the rise wasn't split off as a use of its own: the use running when it was seen
+                mine = [u for u in run.uses if u.start <= rose <= u.end]
+                self.teaching["clean"] = False
+            if mine:
+                tc, taught = self.teaching, max(mine, key=lambda u: u.volume)
+                label = None
+                if len(mine) > 1:
+                    tc["clean"] = False
         for use in run.uses:
             rec = self.book.add(use, self.hints.context(use.start, self.timelines, use.end))
             if label is not None and label.get("use") is use:
@@ -435,6 +467,8 @@ class Flowprint:
             })
         if tc is not None and tc["once"]:
             self._taught_done(run.end)
+        elif self.teaching is not None and self.teaching["once"] and self.teaching["started_at"] is not None and tc is None:
+            self.teaching["started_at"] = None  # (a run that held none of it: watch for the lesson's water again)
         began += self.leaks.live(run.end, None)
         self._announce(began)
         self.save()

@@ -85,7 +85,7 @@ class RunningNow(FlowprintEntity, SelectEntity):
         if tc is not None:
             fx = fp.book.fixtures.get(tc["fixture_id"]) if tc["fixture_id"] else None
             teaching = {"fixture_id": tc["fixture_id"], "fixture": fx.name if fx else tc.get("name"), "until": _iso(tc["until"]),
-                        "appliance": not tc["once"], "uses": tc["uses"]}
+                        "appliance": not tc["once"], "uses": tc["uses"], "started": tc.get("started_at") is not None}
         return {
             "running": bool(n.get("running")),
             "since": _iso(n.get("since")),

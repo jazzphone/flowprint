@@ -222,8 +222,9 @@ attributes say what else it could be (`guess`), the use that just ended (`use_id
 
 **Teach a fixture, walked through** (Configure → Teach a fixture): pick it, and Flowprint shows what its meter reads as
 you go: *turn it on now* (the way you usually do, not full open), *keep it running* (a countdown), *turn it off now*,
-then what it learned, and **was that you?** If someone else's water ran instead, *forget it* undoes the lesson. Only
-water that starts after you pick it counts.
+then what it learned, and **was that you?** If someone else's water ran instead, *forget it* undoes the lesson. The
+lesson starts when the meter's reading **rises** after you pick it (even while it's still easing off from water that
+ran before), and learns only the water from that rise.
 
 **Teach a fixture** from anywhere else when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
 or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use

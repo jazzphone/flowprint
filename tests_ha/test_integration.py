@@ -657,3 +657,33 @@ async def test_a_lesson_learns_only_water_that_started_after_it(hass: HomeAssist
         freezer.tick(dt.timedelta(seconds=4))
         await hass.async_block_till_done()
     assert fp.teaching is not None and fp.teaching["uses"] == 0  # still waiting for the person's own water
+
+
+async def test_a_lesson_starts_when_the_flow_rises_over_the_tail_of_someone_elses(hass: HomeAssistant, hass_storage, freezer) -> None:
+    """The house, 2026-11-29: someone's water eased off on the meter (it never read 0) when the shower went on."""
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    fp = entry.runtime_data
+    taught = async_capture_events(hass, "flowprint_taught")
+    for value in (0.6, 0.62, 0.6, 0.4, 0.3, 0.2):  # someone's sink, easing off
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Hall Shower", "kind": "shower"}, blocking=True)
+    for value in (0.12, 0.08, 0.06):  # still easing off: no lesson yet
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    assert fp.teaching["started_at"] is None
+    for value in [0.25, 0.6, 1.2, 1.8] + [2.0] * 12:  # the shower, rising as this meter shows it
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    assert fp.teaching["started_at"] is not None
+    assert hass.states.get("select.flowprint_running_now").attributes["teaching"]["started"] is True
+    for value in (1.0, 0.5, 0.2, 0.05, 0.0):
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    (ev,) = taught
+    assert ev.data["uses"] == 1 and ev.data["fixture"] == "Hall Shower"
+    assert ev.data["flow_lpm"] > 1.5 * 3.785 * 0.9  # the shower's flow, not the sink's tail

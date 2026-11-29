@@ -227,6 +227,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   only water that started after it, and learns a fixture's flow with a wide range of lengths (a sink about 5 s to 3
   min), not the countdown's length. On the house the first lesson took someone else's water that started first.
 
+- **0.2.11.** A lesson starts when the flow rises 0.4 L/min above the lowest the meter read since it began, not only
+  when water starts from nothing: on the house the meter was still easing off from someone's sink (it never read 0)
+  when the shower went on, so 0.2.10 waited for a start that never came. The use learned is the biggest that began
+  from the rise.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

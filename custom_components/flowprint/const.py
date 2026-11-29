@@ -51,6 +51,11 @@ EVENT_TAUGHT = "flowprint_taught"  # a fixture was taught: what it learned
 
 # TEACHING: how long to wait for the water to start (min), and how long an appliance's teaching may last at most
 TEACH_WAIT_MIN = 2
+# A lesson's water has started when the flow rises this much (L/min, about 0.1 gal/min) above the lowest the meter read
+# since the lesson began: the meter may still be easing off from someone else's water when a person turns theirs on.
+TEACH_RISE_LPM = 0.4
+# The use a lesson learns starts no earlier than this before the rise was seen (s): the meter reports every few seconds.
+TEACH_START_SLACK_S = 20.0
 TEACH_APPLIANCE_MAX_MIN = 240
 
 SIGNAL_UPDATE = "flowprint_update"  # the uses, fixtures or alerts changed
