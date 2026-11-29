@@ -126,6 +126,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   integration's own icon there); its source is `docs/icon.svg`. Tested in Home Assistant's own test harness
   (`tests_ha/`, 13 tests) and on GitHub (hassfest, HACS, both test suites).
 
+- **0.1.1, setup's suggestions.** On a real house, setup suggested 48 room sensors, many of them noise: the garage,
+  cars' "user present", cameras, radar targets, watches, a washer's drum light. Now it suggests motion and occupancy
+  sensors and lights in areas with water (the garage no longer counts), matching whole words: never a camera's,
+  radar's or watch's, an indicator light or a machine's own part (a room named Laundry still counts). Appliance names
+  match whole words too ("office" has "ice" in it). That house's 48 became 30, every one a person's room sensor.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

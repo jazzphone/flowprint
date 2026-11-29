@@ -6,6 +6,7 @@ Configure: review the fixtures Flowprint found, change the rooms and appliances,
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -33,6 +34,7 @@ from .const import (
     DEFAULT_QUIET_FROM,
     DEFAULT_QUIET_TO,
     DOMAIN,
+    NOT_ROOM_WORDS,
     POWER_WITHIN_S,
     REVIEW_PER_VISIT,
     REVIEW_SHARE,
@@ -57,8 +59,16 @@ def _suggested(value: Any) -> dict[str, Any]:
     return {"suggested_value": value}
 
 
+def _words(*texts: str | None) -> set[str]:
+    return {w for text in texts if text for w in re.split(r"[^a-z0-9]+", text.lower()) if w}
+
+
 def suggest_rooms(hass: HomeAssistant) -> list[str]:
-    """Motion, occupancy and presence sensors and lights in areas whose names say they have water."""
+    """Motion and occupancy sensors and lights in areas whose names say they have water.
+
+    Left out: a camera's, a radar's or a watch's view of a room, indicator lights, and anything of a machine's (a
+    washer's drum light, its finished sensor), which say nothing about a person in the room.
+    """
     out = []
     for ent in er.async_get(hass).entities.values():
         if ent.disabled or ent.domain not in ("binary_sensor", "light"):
@@ -66,10 +76,13 @@ def suggest_rooms(hass: HomeAssistant) -> list[str]:
         room = room_of(hass, ent.entity_id)
         if not room or not any(w in room.lower() for w in WET_AREA_WORDS):
             continue
+        st = hass.states.get(ent.entity_id)
+        words = _words(ent.entity_id, ent.name, ent.original_name, st.attributes.get("friendly_name") if st else None)
+        if words & NOT_ROOM_WORDS:
+            continue
         if ent.domain == "binary_sensor":
-            st = hass.states.get(ent.entity_id)
             dc = (st.attributes.get("device_class") if st else None) or ent.device_class or ent.original_device_class
-            if dc not in ("motion", "occupancy", "presence"):
+            if dc not in ("motion", "occupancy"):
                 continue
         out.append(ent.entity_id)
     return sorted(out)
@@ -79,11 +92,12 @@ def suggest_appliances(hass: HomeAssistant) -> list[str]:
     """Running sensors and power sensors whose names say they're a machine that uses water."""
     out = []
     for st in hass.states.async_all(("binary_sensor", "sensor")):
-        text = f"{st.entity_id} {st.attributes.get('friendly_name', '')}".lower()
-        if not any(w in text for w in APPLIANCE_WORDS):
+        if not _words(st.entity_id, st.attributes.get("friendly_name")) & APPLIANCE_WORDS:
             continue
         dc = st.attributes.get("device_class")
-        if st.domain == "sensor" and dc == "power" or st.domain == "binary_sensor" and (dc in ("running", "power") or "running" in st.entity_id):
+        if (st.domain == "sensor" and dc == "power") or (
+            st.domain == "binary_sensor" and (dc in ("running", "power") or "running" in st.entity_id)
+        ):
             out.append(st.entity_id)
     return sorted(out)
 

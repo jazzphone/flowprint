@@ -29,10 +29,15 @@ TICK_S = 30
 TIMELINE_KEEP_S = 3600
 
 # Areas whose names say they have water, for the rooms first suggested at setup.
-WET_AREA_WORDS = ("bath", "toilet", "powder", "restroom", "wc", "lavatory", "shower", "kitchen", "laundry", "utility",
-                  "mud room", "mudroom", "pantry", "wet bar", "garage")
-APPLIANCE_WORDS = ("wash", "dish", "laundry", "ice", "fridge", "refrigerator", "sprinkler", "irrigation", "softener",
-                   "humidifier", "pool")
+WET_AREA_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "kitchen", "laundry", "utility",
+                  "mud room", "mudroom", "wet bar")
+# Whole words in an entity's id or name that say it's a machine that uses water.
+APPLIANCE_WORDS = frozenset({"wash", "washer", "washing", "dishwasher", "dish", "laundry", "ice", "icemaker", "fridge",
+                             "refrigerator", "sprinkler", "sprinklers", "irrigation", "softener", "humidifier", "pool"})
+# Whole words that say a sensor in a room isn't a person's comings and goings there: a camera's, a radar's or a
+# watch's view, an indicator light, or a machine's own part (a washer's drum light). "Laundry" names a room as often as
+# a machine, so it doesn't count here.
+NOT_ROOM_WORDS = frozenset({"camera", "radar", "watch", "led", "doorbell", "indicator"} | (APPLIANCE_WORDS - {"laundry"}))
 
 LEAK_KINDS = ("continuous", "low_flow", "too_long", "refills", "unusual")
 

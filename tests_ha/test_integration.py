@@ -222,3 +222,44 @@ async def test_it_has_its_own_icon(hass: HomeAssistant) -> None:
 
     integration = await async_get_integration(hass, DOMAIN)
     assert integration.has_branding
+
+
+async def test_setup_suggests_peoples_room_sensors_and_water_machines(hass: HomeAssistant) -> None:
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.flowprint.config_flow import suggest_appliances, suggest_rooms
+
+    areas, ents = ar.async_get(hass), er.async_get(hass)
+    where = {name: areas.async_create(name).id for name in ("Hall Bathroom", "Laundry Room", "Garage", "Office")}
+
+    def add(entity_id: str, area: str, device_class: str | None = None) -> None:
+        domain, object_id = entity_id.split(".")
+        ents.async_get_or_create(domain, "test", object_id, suggested_object_id=object_id,
+                                 original_device_class=device_class)
+        ents.async_update_entity(entity_id, area_id=where[area])
+        hass.states.async_set(entity_id, "off", {"device_class": device_class} if device_class else {})
+
+    add("binary_sensor.hall_bathroom_motion", "Hall Bathroom", "motion")
+    add("light.hall_bathroom_vanity", "Hall Bathroom")
+    add("binary_sensor.hall_bathroom_camera_motion", "Hall Bathroom", "motion")
+    add("binary_sensor.hall_bathroom_radar_target", "Hall Bathroom", "occupancy")
+    add("binary_sensor.hall_bathroom_door", "Hall Bathroom", "door")
+    add("binary_sensor.laundry_room_occupancy", "Laundry Room", "occupancy")
+    add("light.laundry_room_light", "Laundry Room")
+    add("light.washer_drum_light", "Laundry Room")
+    add("binary_sensor.washer_finish", "Laundry Room", "motion")
+    add("binary_sensor.garage_motion", "Garage", "motion")
+    add("binary_sensor.car_user_present", "Garage", "presence")
+    add("binary_sensor.office_motion", "Office", "motion")
+    assert suggest_rooms(hass) == [
+        "binary_sensor.hall_bathroom_motion", "binary_sensor.laundry_room_occupancy", "light.hall_bathroom_vanity",
+        "light.laundry_room_light",
+    ]
+
+    power = {"unit_of_measurement": "W", "device_class": "power"}
+    hass.states.async_set("binary_sensor.washer_running", "off", {"device_class": "running"})
+    hass.states.async_set("sensor.refrigerator_power", "80", power)
+    hass.states.async_set("sensor.office_power", "40", power)  # "office" has "ice" in it, but isn't one
+    hass.states.async_set("sensor.crawl_space_dehumidifier_power", "300", power)
+    assert suggest_appliances(hass) == ["binary_sensor.washer_running", "sensor.refrigerator_power"]
