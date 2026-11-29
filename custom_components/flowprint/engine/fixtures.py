@@ -465,6 +465,27 @@ class Book:
         target.parts += [Part(p.center, p.spread) for p in fx.parts]
         return target
 
+    def taught(self, rid: str, fid: str | None = None, name: str | None = None, kind: str | None = None) -> Fixture:
+        """A person ran one fixture on its own to teach it: the use is that fixture's (kept), and the fixture's shape is
+        fitted again with it. With a name and no fixture: a new kept fixture, made from this use."""
+        rec = next((r for r in self.records if r.id == rid), None)
+        if rec is None:
+            raise FixtureError(f"no use {rid}")
+        if fid is None:
+            if not name:
+                raise FixtureError("teach a fixture, or name a new one")
+            fx = Fixture(id=self._fixture_id(), name=self._free_name_like(name), kind=kind or guess_kind(rec.flow, rec.duration),
+                         parts=[Part(rec.point)], confirmed=True)
+            self.fixtures[fx.id] = fx
+        else:
+            fx = self._get(fid)
+            fx.confirmed = True
+            if fx.distance(rec.point) > JOIN:  # a shape it hadn't shown: a part of its own
+                fx.parts.append(Part(rec.point))
+        rec.fixture, rec.pinned = fx.id, True
+        self._refit([fx])
+        return fx
+
     def relabel(self, rid: str, fid: str | None) -> Record:
         """Put one use with a fixture (or with none: it was no fixture's), and keep it there."""
         rec = next((r for r in self.records if r.id == rid), None)
@@ -580,28 +601,25 @@ class Book:
         near = [(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN]
         if len(near) <= 1:
             return [f.id for f, _ in near]
-        values: dict[str, set[str]] = defaultdict(set)
-        for _, counts in profiles.values():
-            for k, c in counts.items():
-                values[k].update(c)
+        values = _values(profiles)
+        return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], rec.context, profiles, values))]
 
-        active = _active(rec)
-
-        def score(f: Fixture, d: float) -> float:
-            n, counts = profiles.get(f.id, (0, {}))
-            s = d * d / 2 - math.log(n + 1)
-            rooms = counts.get(ROOMS, Counter())
-            for room in values.get(ROOMS, set()) | active:  # each room, active or not, as its uses have it
-                p = (rooms[room] + 1) / (n + 2)
-                s -= math.log(p if room in active else 1 - p)
-            for k, v in rec.context.items():
-                if k in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
-                    continue
-                c = counts.get(k, Counter())
-                s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))
-            return s
-
-        return [f.id for f, _ in sorted(near, key=lambda fd: score(*fd))]
+    def guess_live(self, flow: float, elapsed: float, context: dict[str, str] | None = None, most: int = 4) -> list[str]:
+        """The kept fixtures a use still running could be, likeliest first: water flowing at `flow` (L/min) for
+        `elapsed` seconds so far. Its length isn't known yet, so only its flow counts, and a fixture whose uses would
+        all have ended by now is left out. The hints count as for a finished use."""
+        kept = [f for f in self.fixtures.values() if f.confirmed and not f.ignored]
+        x = math.log(max(flow, 0.01)) / FLOW_UNIT
+        near = []
+        for f in kept:
+            d = min((abs(x - p.center[0]) / max(p.spread[0], MIN_SPREAD) for p in f.parts
+                     if elapsed <= math.exp((p.center[1] + JOIN * max(p.spread[1], MIN_SPREAD)) * DURATION_UNIT)),
+                    default=math.inf)
+            if d <= JOIN:
+                near.append((f, d))
+        profiles = self._profiles(kept)
+        values, ctx = _values(profiles), dict(context or {})
+        return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], ctx, profiles, values))][:most]
 
     def _refit(self, fixtures: list[Fixture]) -> None:
         """Each part's center and spread again, from the uses nearest it."""
@@ -646,6 +664,42 @@ class Book:
         return f"{base} {n}"
 
 
+def _values(profiles) -> dict[str, set[str]]:
+    """Every value each hint took among the fixtures' uses."""
+    values: dict[str, set[str]] = defaultdict(set)
+    for _, counts in profiles.values():
+        for k, c in counts.items():
+            values[k].update(c)
+    return values
+
+
+def _score(f: Fixture, d: float, context: dict[str, str], profiles, values) -> float:
+    """How unlikely a use with this context is to be this fixture's, d fingerprint units from it (lower is likelier)."""
+    n, counts = profiles.get(f.id, (0, {}))
+    s = d * d / 2 - math.log(n + 1)
+    rooms = counts.get(ROOMS, Counter())
+    active = _context_rooms(context)
+    for room in values.get(ROOMS, set()) | active:  # each room, active or not, as its uses have it
+        p = (rooms[room] + 1) / (n + 2)
+        s -= math.log(p if room in active else 1 - p)
+    for k, v in context.items():
+        if k in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
+            continue
+        c = counts.get(k, Counter())
+        s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))
+    return s
+
+
+def _context_rooms(context: dict[str, str]) -> set[str]:
+    out = set()
+    for key in (ROOMS, HUMID):
+        if context.get(key):
+            out |= set(context[key].split(","))
+    if not out and context.get(ROOM):
+        out.add(context[ROOM])
+    return out
+
+
 def _rooms(rec: Record, key: str) -> set[str]:
     v = rec.context.get(key)
     return set(v.split(",")) if v else set()
@@ -653,10 +707,7 @@ def _rooms(rec: Record, key: str) -> set[str]:
 
 def _active(rec: Record) -> set[str]:
     """The rooms active when a use started, and those whose humidity rose."""
-    out = _rooms(rec, ROOMS) | _rooms(rec, HUMID)
-    if not out and rec.context.get(ROOM):
-        out.add(rec.context[ROOM])
-    return out
+    return _context_rooms(rec.context)
 
 
 

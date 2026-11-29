@@ -203,6 +203,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     63% of uses, the refrigerator's for 84%).
   - Corrections: `flowprint_use` says the other kept fixtures the use fits as well, a blueprint asks on a phone which
     one it was, and each fixture's recent uses carry their ids for `relabel_use`.
+  - **Running now**: a select whose option is the likeliest kept fixture for the water running now (`guess_live`: its
+    flow so far, ruling out fixtures whose uses would have ended by now, and the room hints), and the fixture a person
+    picks, which labels the use when it ends (or the use that ended in the last 5 minutes). **Teaching**: run one
+    fixture on its own and Flowprint learns that use as it (a new kept fixture from a name), an appliance's fills for
+    as long as it's taught. Every label is a use whose fixture is known: it's kept there, and its shape and hints count
+    for that fixture from then on.
 
 ## Testing
 

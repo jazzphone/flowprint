@@ -47,12 +47,17 @@ from .const import (
     DEFAULT_QUIET_TO,
     DOMAIN,
     EVENT_LEAK,
+    EVENT_TAUGHT,
     EVENT_USE,
     KEEP_DAYS,
+    LABEL_AFTER_S,
     SAVE_DELAY_S,
     SIGNAL_FIXTURES,
+    SIGNAL_LIVE,
     SIGNAL_UPDATE,
     STORE_VERSION,
+    TEACH_APPLIANCE_MAX_MIN,
+    TEACH_WAIT_MIN,
     TICK_S,
     TIMELINE_KEEP_S,
 )
@@ -60,6 +65,7 @@ from .engine import (
     Alert,
     ApplianceHint,
     Book,
+    FixtureError,
     Hints,
     HumidityHint,
     LeakSettings,
@@ -175,6 +181,14 @@ class Flowprint:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._hot_pending: dict[str, CALLBACK_TYPE] = {}
         self._valve_closed_for: float | None = None
+        # RUNNING NOW: the fixture a person said the water running now is ({run, fixture_id, at}), put on its use when it
+        # ends; and what the select last showed, so it's told only when that changes
+        self.live_label: dict[str, Any] | None = None
+        self._live_shown: Any = None
+        # TEACHING: a person runs one fixture on its own so Flowprint learns it ({fixture_id or name and kind, until, once,
+        # uses, liters, seconds, clean}); and what the last teaching learned
+        self.teaching: dict[str, Any] | None = None
+        self.last_taught: dict[str, Any] | None = None
         self.listeners: list[Callable[[], None]] = []
 
     # --- start and stop ---
@@ -260,6 +274,84 @@ class Flowprint:
             return
         if (run := self.splitter.feed(reading)) is not None:
             self._take_run(run)
+        self.live_changed(reading.t)
+
+    # --- running now ---
+
+    def now(self, t: float) -> dict[str, Any]:
+        """What is running now: the use in progress (its likeliest kept fixtures, and the one a person said), or the
+        use that just ended (for LABEL_AFTER_S), or nothing."""
+        if self.splitter.running and (lv := self.splitter.live(t)) is not None:
+            label = self.live_label if self.live_label and self.live_label["run"] == lv.start else None
+            if self.teaching is not None and lv.start <= self.teaching["until"] and self.teaching["fixture_id"]:
+                label = {"fixture_id": self.teaching["fixture_id"]}
+            guess = self.book.guess_live(lv.level, t - lv.level_since, self.hints.context(lv.level_since, self.timelines))
+            return {"running": True, "since": lv.start, "guess": guess, "label": label}
+        last = self.last_use
+        if last is not None and t - last.end <= LABEL_AFTER_S:
+            return {"running": False, "since": last.start, "use": last}
+        return {"running": False}
+
+    def live_changed(self, t: float) -> None:
+        """Tell Running now, if what it shows changed."""
+        n = self.now(t)
+        shown = (n.get("running"), n.get("since"), tuple(n.get("guess") or ()), (n.get("label") or {}).get("fixture_id", "-"),
+                 n["use"].fixture if n.get("use") else None, bool(self.teaching), (self.last_taught or {}).get("at"))
+        if shown != self._live_shown:
+            self._live_shown = shown
+            async_dispatcher_send(self.hass, f"{SIGNAL_LIVE}_{self.entry.entry_id}")
+
+    def teach(self, t: float, fixture_id: str | None = None, name: str | None = None, kind: str | None = None,
+              minutes: float | None = None, appliance: bool = False) -> None:
+        """Wait for the water to start, and learn the use that follows as this fixture (or a new one by this name). An
+        appliance fills many times: every run that starts within `minutes` is its, until then or stop_teaching."""
+        if fixture_id is not None and fixture_id not in self.book.fixtures:
+            raise FixtureError(f"no fixture {fixture_id}")
+        if fixture_id is None and not name:
+            raise FixtureError("teach a fixture, or name a new one")
+        if appliance:
+            kind = kind or "appliance"
+        wait = minutes if minutes else (90 if appliance else TEACH_WAIT_MIN)
+        self.teaching = {"fixture_id": fixture_id, "name": name, "kind": kind, "since": t,
+                         "until": t + 60.0 * min(wait, TEACH_APPLIANCE_MAX_MIN), "once": not appliance,
+                         "uses": 0, "liters": 0.0, "seconds": 0.0, "clean": True}
+        self._live_shown = None
+        self.live_changed(t)
+
+    def stop_teaching(self, t: float) -> None:
+        if self.teaching is not None:
+            self._taught_done(t)
+
+    def _taught_done(self, t: float) -> None:
+        tc, self.teaching = self.teaching, None
+        fx = self.book.fixtures.get(tc["fixture_id"]) if tc["fixture_id"] else None
+        self.last_taught = {
+            "fixture_id": tc["fixture_id"], "fixture": fx.name if fx else tc.get("name"), "uses": tc["uses"],
+            "liters": round(tc["liters"], 2), "seconds": round(tc["seconds"]),
+            "flow_lpm": round(tc["liters"] / (tc["seconds"] / 60), 2) if tc["seconds"] else None,
+            "clean": tc["clean"], "at": dt_util.utc_from_timestamp(t).isoformat(),
+        }
+        self.hass.bus.async_fire(EVENT_TAUGHT, dict(self.last_taught))
+        self.save()
+        self.changed(fixtures=True)
+        self._live_shown = None
+        self.live_changed(t)
+
+    def label_now(self, fixture_id: str | None, t: float) -> None:
+        """A person says which fixture the water running now is (None: no fixture's), or the use that just ended."""
+        if fixture_id is not None and fixture_id not in self.book.fixtures:
+            raise FixtureError(f"no fixture {fixture_id}")
+        n = self.now(t)
+        if n.get("running"):
+            self.live_label = {"run": n["since"], "fixture_id": fixture_id, "at": t}
+        elif n.get("use") is not None:
+            self.book.relabel(n["use"].id, fixture_id)
+            self.save()
+            self.changed()
+        else:
+            raise FixtureError("No water is running, and none ran in the last few minutes")
+        self._live_shown = None
+        self.live_changed(t)
 
     @callback
     def _on_hint(self, event: Event[EventStateChangedData]) -> None:
@@ -276,8 +368,27 @@ class Flowprint:
 
     def _take_run(self, run: Run) -> None:
         began: list[Alert] = []
+        # (a label said while it ran goes on the use running when it was said, else the longest)
+        label, self.live_label = self.live_label, None
+        if label is not None and run.uses and label["run"] == run.start:
+            label["use"] = next((u for u in run.uses if u.start <= label["at"] <= u.end), max(run.uses, key=lambda u: u.duration))
+        # (teaching: the run's longest use is the fixture's; anything running beside it makes the lesson less clean)
+        tc = self.teaching if self.teaching is not None and run.uses and run.start <= self.teaching["until"] else None
+        taught = max(run.uses, key=lambda u: u.volume) if tc is not None else None
+        if tc is not None:
+            label = None
+            if len(run.uses) > 1:
+                tc["clean"] = False
         for use in run.uses:
             rec = self.book.add(use, self.hints.context(use.start, self.timelines, use.end))
+            if label is not None and label.get("use") is use:
+                self.book.relabel(rec.id, label["fixture_id"])
+            if use is taught:
+                fx = self.book.taught(rec.id, tc["fixture_id"], tc["name"], tc["kind"])
+                tc["fixture_id"] = fx.id
+                tc["uses"] += 1
+                tc["liters"] += rec.volume
+                tc["seconds"] += rec.duration
             self.last_use = rec
             if self.hints.later:
                 wait = max(HOT_LAG_S if self.hints.water_heater else 0, HUMID_S if self.hints.humidity else 0)
@@ -293,6 +404,8 @@ class Flowprint:
                 "flow_lpm": round(rec.flow, 2), "volume_l": round(rec.volume, 2), "room": rec.context.get("room"),
                 "alternatives": [{"fixture_id": f.id, "fixture": f.name} for f in others],
             })
+        if tc is not None and tc["once"]:
+            self._taught_done(run.end)
         began += self.leaks.live(run.end, None)
         self._announce(began)
         self.save()
@@ -312,6 +425,9 @@ class Flowprint:
     @callback
     def _tick(self, now: dt.datetime) -> None:
         t = now.timestamp()
+        if self.teaching is not None and not self.splitter.running and t > self.teaching["until"]:
+            self._taught_done(t)
+        self.live_changed(t)
         before = set(self.leaks.active)
         began = self.leaks.live(t, self.splitter.live(t) if self.splitter.running else None)
         self._announce(began)

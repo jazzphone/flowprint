@@ -237,6 +237,11 @@
       "clear_leaks": {
         "name": "Clear leak alerts"
       }
+    },
+    "select": {
+      "running_now": {
+        "name": "Running now"
+      }
     }
   },
   "services": {
@@ -387,6 +392,46 @@
           "description": "The fixture's id."
         }
       }
+    },
+    "label_now": {
+      "name": "Label the water running now",
+      "description": "Says which fixture the water running now is, or the use that ended in the last few minutes. Flowprint keeps the use there and learns from it.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "Its id (f3), from Get fixtures. Leave it out for no fixture's (Other)."
+        }
+      }
+    },
+    "teach": {
+      "name": "Teach a fixture",
+      "description": "Run one fixture on its own: Flowprint waits for the water to start and learns the use that follows as that fixture. For an appliance, every fill within the minutes given is its.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "Its id (f3), from Get fixtures."
+        },
+        "name": {
+          "name": "New fixture's name",
+          "description": "Instead of a fixture: a new one, made from what you run (Hall Bath Sink)."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "A new fixture's kind."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long to wait for the water (2 to start), or for an appliance, how long its fills count (90 to start)."
+        },
+        "appliance": {
+          "name": "An appliance",
+          "description": "It fills many times over a while (a washer, a dishwasher)."
+        }
+      }
+    },
+    "stop_teaching": {
+      "name": "Stop teaching",
+      "description": "Ends the teaching now, keeping what was learned."
     }
   }
 }

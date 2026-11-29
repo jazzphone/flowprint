@@ -18,7 +18,7 @@ from .const import DOMAIN, LEAK_KINDS
 from .core import Flowprint
 from .engine import KINDS, FixtureError, accept_sure, apply, recheck, recommend
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type FlowprintConfigEntry = ConfigEntry[Flowprint]
@@ -106,6 +106,33 @@ def _register_services(hass: HomeAssistant) -> None:
                                  FIXTURE)
     hass.services.async_register(DOMAIN, "split_by_room",
                                  correction(lambda fp, d: fp.book.split_by_room(d["fixture_id"])), FIXTURE)
+    def live(fn):
+        """A label or a lesson about the water running now: said at this moment."""
+        async def handle(call: ServiceCall) -> None:
+            fp = _runtime(hass)
+            try:
+                fn(fp, call.data, dt_util.utcnow().timestamp())
+            except FixtureError as err:
+                raise ServiceValidationError(str(err)) from err
+
+        return handle
+
+    hass.services.async_register(
+        DOMAIN, "label_now",
+        live(lambda fp, d, t: fp.label_now(d.get("fixture_id"), t)),
+        vol.Schema({vol.Optional("fixture_id"): vol.Any(cv.string, None)}),
+    )
+    hass.services.async_register(
+        DOMAIN, "teach",
+        live(lambda fp, d, t: fp.teach(t, d.get("fixture_id"), d.get("name"), d.get("kind"), d.get("minutes"),
+                                       d.get("appliance", False))),
+        vol.Schema({
+            vol.Optional("fixture_id"): cv.string, vol.Optional("name"): cv.string, vol.Optional("kind"): vol.In(KINDS),
+            vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=240)),
+            vol.Optional("appliance", default=False): cv.boolean,
+        }),
+    )
+    hass.services.async_register(DOMAIN, "stop_teaching", live(lambda fp, d, t: fp.stop_teaching(t)))
     hass.services.async_register(
         DOMAIN, "relabel_use",
         correction(lambda fp, d: fp.book.relabel(d["use_id"], d.get("fixture_id"))),

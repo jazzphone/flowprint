@@ -46,9 +46,18 @@ LEAK_KINDS = ("continuous", "low_flow", "too_long", "refills", "unusual")
 
 EVENT_USE = "flowprint_use"
 EVENT_LEAK = "flowprint_leak"
+EVENT_TAUGHT = "flowprint_taught"  # a fixture was taught: what it learned
+
+# TEACHING: how long to wait for the water to start (min), and how long an appliance's teaching may last at most
+TEACH_WAIT_MIN = 2
+TEACH_APPLIANCE_MAX_MIN = 240
 
 SIGNAL_UPDATE = "flowprint_update"  # the uses, fixtures or alerts changed
 SIGNAL_FIXTURES = "flowprint_fixtures"  # the kept fixtures changed (entities to add or remove)
+SIGNAL_LIVE = "flowprint_live"  # water started, changed or stopped: what is running now (only Running now listens)
+
+# RUNNING NOW: a use can still be labeled this long after it ended (s)
+LABEL_AFTER_S = 300
 
 # A candidate is worth reviewing when it holds this share of the water, or has this many uses.
 REVIEW_SHARE = 0.01

@@ -466,3 +466,66 @@ async def test_the_ask_which_fixture_blueprint_is_valid(hass: HomeAssistant) -> 
     path = Path(__file__).parents[1] / "blueprints/automation/flowprint/ask_which_fixture.yaml"
     bp = Blueprint(load_yaml(path), expected_domain="automation", schema=BLUEPRINT_SCHEMA)
     assert set(bp.inputs) == {"phone", "kinds", "only_unsure", "gap", "from_time", "to_time"}
+
+
+async def test_running_now_guesses_and_a_pick_labels_the_use(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    sel = "select.flowprint_running_now"
+    assert hass.states.get(sel).state == "Nothing running"
+    assert hass.states.get(sel).attributes["options"] == ["Nothing running", "Not sure", "Hall Toilet", "Not a fixture"]
+    # the water starts like a flush: the guess is the toilet
+    for value in (1.4, 2.7, 3.0, 3.05, 2.98):
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    st = hass.states.get(sel)
+    assert st.state == "Hall Toilet" and st.attributes["running"] is True
+    # someone says it's no fixture's while it runs: the use goes to Other when it ends
+    await hass.services.async_call("select", "select_option", {"entity_id": sel, "option": "Not a fixture"}, blocking=True)
+    assert hass.states.get(sel).state == "Not a fixture"
+    for value in (3.0, 3.02, 2.97, 3.01, 0.6, 0.45, 0.32, 0.2, 0.1, 0.04, 0.0):  # it runs on, then stops
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    rec = entry.runtime_data.last_use
+    assert rec.fixture is None and rec.pinned
+    # right after, the use that ended can still be put right
+    await hass.services.async_call("select", "select_option", {"entity_id": sel, "option": "Hall Toilet"}, blocking=True)
+    assert rec.fixture == "f1" and hass.states.get(sel).state == "Hall Toilet"
+    freezer.tick(dt.timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(sel).state == "Nothing running"
+    with pytest.raises(Exception, match="No water is running"):
+        await hass.services.async_call("select", "select_option", {"entity_id": sel, "option": "Hall Toilet"}, blocking=True)
+
+
+async def test_teaching_a_new_fixture_learns_the_next_use(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    taught = async_capture_events(hass, "flowprint_taught")
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Hall Sink", "kind": "faucet"}, blocking=True)
+    assert hass.states.get("select.flowprint_running_now").attributes["teaching"]["fixture"] == "Hall Sink"
+    await flush(hass, freezer, gpm=1.1, secs=24)
+    (ev,) = taught
+    assert ev.data["fixture"] == "Hall Sink" and ev.data["uses"] == 1 and ev.data["clean"] is True
+    fx = entry.runtime_data.book.fixtures[ev.data["fixture_id"]]
+    assert fx.confirmed and fx.kind == "faucet" and entry.runtime_data.teaching is None
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_sink_uses_today").state == "1"
+
+
+async def test_teaching_an_appliance_counts_every_fill_until_its_time_is_up(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    taught = async_capture_events(hass, "flowprint_taught")
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Washer", "appliance": True, "minutes": 20}, blocking=True)
+    for _ in range(3):
+        await flush(hass, freezer, gpm=2.0, secs=40)
+        freezer.tick(dt.timedelta(minutes=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert not taught and entry.runtime_data.teaching["uses"] == 3
+    freezer.tick(dt.timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    (ev,) = taught
+    assert ev.data["uses"] == 3 and entry.runtime_data.book.fixtures[ev.data["fixture_id"]].kind == "appliance"

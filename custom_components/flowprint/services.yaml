@@ -95,3 +95,32 @@ remove_fixture:
       required: true
       selector:
         text:
+label_now:
+  fields:
+    fixture_id:
+      selector:
+        text:
+teach:
+  fields:
+    fixture_id:
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    kind:
+      selector:
+        select:
+          translation_key: kind
+          options: [toilet, shower, bath, faucet, appliance, irrigation, small, other]
+    minutes:
+      selector:
+        number:
+          min: 0.5
+          max: 240
+          unit_of_measurement: min
+    appliance:
+      default: false
+      selector:
+        boolean:
+stop_teaching:

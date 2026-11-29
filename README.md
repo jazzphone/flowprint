@@ -183,6 +183,8 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
 - **`flowprint_use`** fires after every use with `fixture`, `fixture_id`, `kind`, `use_id`, `start`, `duration_s`,
   `flow_lpm`, `volume_l`, `room` and `alternatives` (the other kept fixtures it fits as well, likeliest first, each
   with `fixture_id` and `fixture`: what else it could have been).
+- **`flowprint_taught`** fires when a teaching ends, with `fixture_id`, `fixture`, `uses`, `liters`, `seconds`,
+  `flow_lpm` and `clean`.
 - **`flowprint_leak`** fires when an alert begins, with `kind`, `text`, `certain`, `fixture_id` and `since`.
 - **Actions** (Developer tools → Actions), with fixture ids like `f3` from *Get fixtures*:
 
@@ -196,11 +198,26 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
 | `flowprint.merge_fixtures` | Two fixtures are one |
 | `flowprint.split_fixture` / `flowprint.split_by_room` | One fixture is really several |
 | `flowprint.relabel_use` | Moves one use to another fixture, or to none |
+| `flowprint.label_now` | Says which fixture the water running now is (or the use that just ended) |
+| `flowprint.teach` / `flowprint.stop_teaching` | Learns the next use (an appliance's fills) as a fixture, or a new one |
 | `flowprint.remove_fixture` | Removes a fixture kept by mistake; its uses count as Other again |
 | `flowprint.regroup` | Regroups now instead of tonight |
 | `flowprint.clear_leaks` | Turns the leak sensors off |
 
 Flowprint keeps 60 days of uses in Home Assistant's storage.
+
+### Running now, and teaching
+
+**Running now** (`select.flowprint_running_now`) shows what the water running now is: Flowprint's likeliest kept
+fixture for it, from its flow so far, how long it has run and the room sensors. Pick another fixture while it runs (or
+in the few minutes after it stops) and that use is labeled: Flowprint keeps it there and learns from it. Its
+attributes say what else it could be (`guess`), the use that just ended (`use_id`), and any teaching.
+
+**Teach a fixture** when you want Flowprint to know one for sure: call `flowprint.teach` with the fixture (or a
+`name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use
+that follows as that fixture: a new one is kept straight away. For an appliance, set `appliance: true`: every fill
+in the next 90 minutes (or the minutes you give) is its, until `flowprint.stop_teaching`. `flowprint_taught` fires
+when it's done, with what it learned, and `clean: false` if something else ran at the same time (run it again).
 
 ### Tell Flowprint when it's wrong
 

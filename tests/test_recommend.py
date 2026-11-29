@@ -425,3 +425,49 @@ def test_what_else_a_use_could_have_been_is_the_other_kept_fixtures_it_fits():
     rec = book.add(uses(1, 0.61, 30, 42, at=3 * 10**6)[0], ctx("Kitchen"))
     other = book.alternatives(rec)
     assert len(other) == 1 and other[0] != rec.fixture and book.fixtures[other[0]].confirmed
+
+
+# --- 0.2.7: running now, and teaching ---------------------------------------------------------------------------------
+
+
+def kept_house():
+    """A kept Hall Bath Toilet and Kitchen Faucet."""
+    book = Book()
+    for u in uses(30, 3.0, 32, 50):
+        book.add(u, ctx("Hall Bath"))
+    for u in uses(30, 0.6, 30, 51, at=10**6):
+        book.add(u, ctx("Kitchen"))
+    book.regroup()
+    book.rename(by_kind(book, "toilet").id, "Hall Bath Toilet")
+    book.rename(by_kind(book, "faucet").id, "Kitchen Faucet")
+    return book
+
+
+def test_a_running_use_is_guessed_by_its_flow_and_how_long_it_has_run():
+    book = kept_house()
+    toilet, faucet = by_kind(book, "toilet").id, by_kind(book, "faucet").id
+    assert book.guess_live(3.0 * GPM, 10)[0] == toilet
+    assert book.guess_live(0.6 * GPM, 10) == [faucet]
+    assert book.guess_live(3.0 * GPM, 600) == []  # no flush runs ten minutes
+    assert book.guess_live(9.0 * GPM, 10) == []  # nothing kept runs like that
+
+
+def test_teaching_makes_a_new_kept_fixture_from_what_ran():
+    book = kept_house()
+    rec = book.add(uses(1, 1.1, 20, 52, at=5 * 10**6)[0], ctx("Hall Bath"))
+    fx = book.taught(rec.id, name="Hall Bath Sink", kind="faucet")
+    assert fx.confirmed and fx.name == "Hall Bath Sink" and fx.kind == "faucet"
+    assert rec.fixture == fx.id and rec.pinned
+    book.regroup()
+    assert rec.fixture == fx.id and fx.id in book.fixtures
+    nxt = book.add(uses(1, 1.1, 21, 53, at=6 * 10**6)[0], ctx("Hall Bath"))
+    assert nxt.fixture == fx.id
+
+
+def test_teaching_a_kept_fixture_a_shape_it_hadnt_shown_gives_it_a_part():
+    book = kept_house()
+    faucet = by_kind(book, "faucet")
+    rec = book.add(uses(1, 1.6, 90, 54, at=5 * 10**6)[0], ctx("Kitchen"))  # the faucet run full, filling a pot
+    assert rec.fixture != faucet.id
+    book.taught(rec.id, faucet.id)
+    assert rec.fixture == faucet.id and len(faucet.parts) == 2

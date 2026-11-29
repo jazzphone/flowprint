@@ -29,6 +29,11 @@
       "clear_leaks": {
         "default": "mdi:water-check"
       }
+    },
+    "select": {
+      "running_now": {
+        "default": "mdi:water-pump"
+      }
     }
   },
   "services": {
@@ -73,6 +78,15 @@
     },
     "remove_fixture": {
       "service": "mdi:delete-outline"
+    },
+    "label_now": {
+      "service": "mdi:tag-check-outline"
+    },
+    "teach": {
+      "service": "mdi:school-outline"
+    },
+    "stop_teaching": {
+      "service": "mdi:stop-circle-outline"
     }
   }
 }
