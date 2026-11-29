@@ -1,0 +1,12 @@
+[project]
+name = "flowprint"
+version = "0.0.1"
+description = "Which fixture used the water, and is anything leaking: from one flow meter, in Home Assistant."
+requires-python = ">=3.12"
+license = "MIT"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
