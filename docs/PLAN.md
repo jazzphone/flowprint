@@ -177,6 +177,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   and offers a new fixture of that kind for a bathroom with a kept toilet and none of its own once 5 follow its flushes.
   A use right after a flush isn't unattended (no refills alert).
 
+- **0.2.5.** A toilet, shower or bath is only ever named for a bathroom: a room whose name says so, or one with one
+  already kept. A real house's review had recommended "Keep it as Kitchen Toilet" (high) for 19 kitchen uses at a
+  toilet's flow and length: the kitchen faucet run full. Such a candidate is now a faucet (kitchen, laundry, utility
+  rooms) or other, never more than medium, and says why; a split by room leaves out rooms that aren't bathrooms.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

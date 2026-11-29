@@ -355,3 +355,27 @@ def test_a_flush_just_before_means_someone_was_there():
     washes = flushes_then_washes(book, None)
     w = __import__("flowprint_engine").LeakWatch(book)
     assert not w._unattended(washes[0])
+
+
+def test_a_toilets_shape_in_the_kitchen_is_not_a_kitchen_toilet():
+    book = house()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    for u in uses(20, 2.1, 30, 30, at=9 * 10**6):  # the kitchen faucet run full: a toilet's flow and length
+        book.add(u, ctx("Kitchen", hot=0.01))
+    book.regroup()
+    odd = next(f for f in book.fixtures.values() if not f.confirmed and f.kind == "toilet"
+               and all(r.context.get("room") == "Kitchen" for r in book.uses_of(f.id)))
+    rec = recommend(book, odd.id)
+    assert rec.kind == "faucet" and rec.text == "Add it to Kitchen Faucet" and rec.confidence != "high"
+    assert any("which has no toilet" in r for r in rec.reasons)
+
+
+def test_a_bathroom_is_one_named_so_or_one_with_a_toilet_kept():
+    from flowprint_engine.recommend import is_bathroom
+
+    book = house()
+    assert is_bathroom(book, "Hall Bath") and is_bathroom(book, "Powder Room") and not is_bathroom(book, "Kitchen")
+    toilet = by_kind(book, "toilet")
+    book.rename(toilet.id, "Jack and Jill Toilet")
+    assert is_bathroom(book, "Jack and Jill")

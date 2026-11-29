@@ -31,7 +31,12 @@ from .hints import AFTER, COLD_BELOW, FANS, HOT, HOT_FROM, HOT_RATE, ROOM, ROOMS
 
 KEEP_ROOM = 0.5  # a room holding this share of a fixture's uses names it
 SURE_ROOM = 0.7
-MOVE_USES = 10  # a room's uses in a fixture this many, whatever their share, are worth moving to that room's own
+MOVE_USES = 10
+# A toilet, a shower or a bath is only ever a bathroom's: a room named so, or one where one is already kept. Their shape
+# elsewhere is something else (a kitchen faucet run full, filling a pot).
+BATHROOM_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "wc")
+BATHROOM_KINDS = ("toilet", "shower", "bath")
+SINK_ROOM_WORDS = ("kitchen", "laundry", "utility", "mud", "bar", "pantry", "garage")  # a room's uses in a fixture this many, whatever their share, are worth moving to that room's own
 SPLIT_COVER = 0.75  # a split is sure when its rooms hold this share of the uses between them
 APPLIANCE_SHARE = 0.6
 APPLIANCE_Z = 4.0
@@ -112,6 +117,11 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
     n = len(members)
     kind = fx.kind
     reasons: list[str] = []
+    doubt = False  # re-kinded: a toilet's shape where there's no toilet; never sure
+
+    def _level(s: int) -> str:
+        level = _score_level(s)
+        return "medium" if doubt and level == "high" else level
     score = 2 if n >= MANY_USES else 1 if n >= 15 else (-1 if n < 8 else 0)
 
     hot, _ = hot_of(members)
@@ -154,6 +164,18 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
     credited = book.credited_rooms(members)
     rooms = sorted(_shares(credited, n).items(), key=lambda kv: -kv[1][0])
     big = [(room, share) for room, (c, share) in rooms if share >= ROOM_SPLIT_SHARE and c >= MIN_ROOM_USES]
+    if kind in BATHROOM_KINDS and rooms and not is_bathroom(book, rooms[0][0]):
+        # A toilet's shape where there is no toilet: what it really is, a sink's use most likely.
+        room = rooms[0][0]
+        was = base.lower()
+        kind = "faucet" if any(w in room.casefold() for w in SINK_ROOM_WORDS) else "other"
+        base = KIND_NAMES.get(kind, "Fixture")
+        score -= 1
+        doubt = True
+        reasons.insert(0, f"a {was}'s flow and length, but in the {room}, which has no {was}")
+    if kind in BATHROOM_KINDS:
+        big = [(room, share) for room, share in big if is_bathroom(book, room)]
+
     def fan_of(room: str, uses: list[Record]) -> None:
         """A room's exhaust fan running with most of these uses vouches for it."""
         nonlocal score
@@ -190,6 +212,19 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
 
 
 def _level(score: int) -> str:
+    return _score_level(score)
+
+
+def is_bathroom(book: Book, room: str) -> bool:
+    """A room a toilet, a shower or a bath can be in."""
+    low = room.casefold()
+    if any(w in low for w in BATHROOM_WORDS):
+        return True
+    return any(f.confirmed and not f.ignored and f.kind in BATHROOM_KINDS and f.name.casefold().startswith(low + " ")
+               for f in book.fixtures.values())
+
+
+def _score_level(score: int) -> str:
     return "high" if score >= 3 else "medium" if score >= 1 else "low"
 
 
