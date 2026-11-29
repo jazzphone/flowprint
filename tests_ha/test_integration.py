@@ -346,3 +346,47 @@ async def test_removing_flowprint_deletes_its_uses_and_fixtures(hass: HomeAssist
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert f"{DOMAIN}.{ENTRY_ID}" not in hass_storage
+
+
+async def test_other_holds_everything_not_kept_so_the_water_adds_up(hass: HomeAssistant, hass_storage, freezer) -> None:
+    await setup(hass, hass_storage, book_with(kept=True))
+    await flush(hass, freezer)  # a flush: Hall Toilet's
+    await flush(hass, freezer, gpm=0.4, secs=20)  # a sip at no kept fixture: Other's
+    total = float(hass.states.get("sensor.flowprint_water_today").state)
+    toilet = float(hass.states.get("sensor.hall_toilet_water_today").state)
+    other = hass.states.get("sensor.other_water_today")
+    assert other is not None and float(other.state) > 0
+    assert toilet + float(other.state) == pytest.approx(total, abs=0.02)
+    assert int(hass.states.get("sensor.other_uses_today").state) >= 1
+    for eid in ("sensor.other_water_today", "sensor.hall_toilet_water_today", "sensor.flowprint_water_today"):
+        attrs = hass.states.get(eid).attributes
+        assert attrs["state_class"] == "total" and attrs["device_class"] == "water"
+
+
+async def test_a_fixture_kept_by_mistake_can_be_removed(hass: HomeAssistant, hass_storage) -> None:
+    await setup(hass, hass_storage, book_with(kept=True))
+    assert hass.states.get("sensor.hall_toilet_uses_today") is not None
+    await hass.services.async_call(DOMAIN, "remove_fixture", {"fixture_id": "f1"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_toilet_uses_today") is None
+    device = find_device(dr.async_get(hass), (DOMAIN, f"{ENTRY_ID}_f1"), ENTRY_ID)
+    assert device is None
+
+
+async def test_check_kept_fixtures_renames_one_still_named_for_its_shape(hass: HomeAssistant, hass_storage) -> None:
+    stored = book_with(kept=False, n=40, rooms=("Hall Bath",))
+    book = Book.from_dict(stored["data"]["book"])
+    (fx,) = book.fixtures.values()
+    book.rename(fx.id, "Toilet 1")  # kept under its shape's name
+    stored["data"]["book"] = book.to_dict()
+    entry = await setup(hass, hass_storage, stored)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "check_kept"})
+    assert result["step_id"] == "check_kept"
+    assert result["description_placeholders"]["recommendation"] == "Rename it Hall Bath Toilet"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"choice": "accept"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.runtime_data.book.fixtures[fx.id].name == "Hall Bath Toilet"
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "check_kept"})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "kept_all_good"

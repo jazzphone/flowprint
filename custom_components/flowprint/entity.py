@@ -37,6 +37,15 @@ def fixture_device(fp: Flowprint, fid: str) -> DeviceInfo:
     )
 
 
+def other_device(fp: Flowprint) -> DeviceInfo:
+    """Other: everything not in a kept fixture, so the kept fixtures and Other add up to all the water."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{fp.entry.entry_id}_other")}, name="Other", manufacturer="Flowprint",
+        model="Everything not in a kept fixture", entry_type=DeviceEntryType.SERVICE,
+        via_device=(DOMAIN, fp.entry.entry_id),
+    )
+
+
 class FlowprintEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False

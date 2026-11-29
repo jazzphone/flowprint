@@ -7,6 +7,13 @@ A person reviewing should be able to click straight through the sure ones. So ea
 - **merge** it into a fixture already kept under the name it would get (more of "Master Bathroom Faucet");
 - or call it the **appliance** whose running sensor it follows ("Laundry").
 
+A fixture already kept is checked again too (`recheck`), as what Flowprint knows grows: one with no uses left is
+**removed**; one an appliance turns out to follow is **added to** that appliance's fixture or **renamed** for it; one
+still named for its shape ("Faucet 2") is **renamed** for its room, or **added to** the kept fixture of that name; and
+one named for a room whose uses partly come from another room with its own fixture of that kind (kitchen uses in a
+bathroom faucet that runs the same way) has those uses **moved** there. A fixture a person named for a room is never
+merged into another room's.
+
 Its confidence (high, medium, low) adds up the evidence: how many uses it has, how clearly its rooms speak, how
 strongly an appliance follows it, and whether its hot water fits its kind (a shower is hot, a toilet cold). The
 reasons say which evidence counted, in a person's words.
@@ -15,6 +22,7 @@ reasons say which evidence counted, in a person's words.
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from dataclasses import dataclass, field
 
@@ -36,7 +44,7 @@ CONFIDENCE = ("low", "medium", "high")
 @dataclass(slots=True)
 class Recommendation:
     fixture_id: str
-    action: str  # "keep", "split_by_room", "merge", "appliance"
+    action: str  # "keep", "split_by_room", "merge", "appliance"; for a kept fixture also "rename", "remove", "move"
     names: list[str]  # the name of each fixture it would make or join
     kind: str
     confidence: str  # "high", "medium", "low"
@@ -52,6 +60,12 @@ class Recommendation:
             return f"Split it into {_and(self.names)}"
         if self.action == "merge":
             return f"Add it to {self.names[0]}"
+        if self.action == "remove":
+            return "Remove it"
+        if self.action == "move":
+            return f"Move its {self.rooms[0]} uses to {self.names[0]}"
+        if self.action == "rename":
+            return f"Rename it {self.names[0]}"
         if self.action == "appliance":
             return f"It's {self.names[0]}" + (f" (add it to {self.names[0]})" if self.joins and self.joins[0] else "")
         return f"Keep it as {self.names[0]}"
@@ -182,6 +196,15 @@ def apply(book: Book, rec: Recommendation, name: str | None = None, kind: str | 
     joined come back."""
     fid = rec.fixture_id
     kind = kind or rec.kind
+    if rec.action == "remove":
+        book.remove(fid)
+        return []
+    if rec.action == "move":
+        return [book.move_room(fid, rec.rooms[0], rec.joins[0])]
+    if rec.action == "rename":
+        fx = book.rename(fid, name or rec.names[0])
+        book.set_kind(fid, kind)
+        return [fx]
     if rec.action in ("keep", "appliance"):
         fx = book.rename(fid, name or rec.names[0])
         book.set_kind(fid, kind)
@@ -227,3 +250,60 @@ def plan_sure(book: Book, hints: Hints | None, fixture_ids: list[str]) -> list[t
     names = {fid: copy.fixtures[fid].name for fid in fixture_ids if fid in copy.fixtures}
     return [(names[rec.fixture_id], rec) for rec in accept_sure(copy, hints, fixture_ids)]
 
+
+_SHAPE_NAME = re.compile("(" + "|".join(re.escape(n) for n in KIND_NAMES.values()) + r")( \d+)?")
+
+
+def recheck(book: Book, fid: str, hints: Hints | None = None) -> Recommendation | None:
+    """What to do now with a fixture already kept, if anything."""
+    fx = book.fixtures[fid]
+    members = book.uses_of(fid)
+    if not members:
+        return Recommendation(fid, "remove", [fx.name], fx.kind, "high",
+                              ["it has no uses left: they all turned out to be other fixtures'"])
+    n = len(members)
+    base_score = 2 if n >= MANY_USES else 1 if n >= 15 else (-1 if n < 8 else 0)
+    kept = {f.name.casefold(): f for f in book.fixtures.values() if f.confirmed and not f.ignored and f.id != fid}
+
+    key, on, z = appliance_of(book, members)
+    if key is not None and fx.kind != "appliance":
+        names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
+        name = names.get(key, key)
+        reasons = [f"{on:.0%} of its uses start while {name} runs"]
+        level = _level(base_score + (2 if z >= SURE_APPLIANCE_Z else 1))
+        other = kept.get(name.casefold())
+        if other is not None:
+            return Recommendation(fid, "merge", [other.name], "appliance", level, reasons, joins=[other.id],
+                                  entity_id=key)
+        return Recommendation(fid, "rename", [book._free_name_like(name, fid)], "appliance", level, reasons,
+                              entity_id=key)
+
+    credited = book.credited_rooms(members)
+    rooms = sorted(_shares(credited, n).items(), key=lambda kv: -kv[1][0])
+    base = KIND_NAMES.get(fx.kind, "Fixture")
+    if _SHAPE_NAME.fullmatch(fx.name):  # still named for its shape: name it for its room, or join that room's
+        if not rooms or rooms[0][1][1] < KEEP_ROOM:
+            return None
+        room, (_, share) = rooms[0]
+        name = f"{room} {base}"
+        reasons = [f"{share:.0%} of its uses are in {room}"]
+        level = _level(base_score + (2 if share >= SURE_ROOM else 1))
+        other = kept.get(name.casefold())
+        if other is not None and other.kind == fx.kind:
+            return Recommendation(fid, "merge", [other.name], fx.kind, level, reasons, rooms=[room], joins=[other.id])
+        if other is None:
+            return Recommendation(fid, "rename", [book._free_name_like(name, fid)], fx.kind, level, reasons,
+                                  rooms=[room])
+        return None
+    own = next((room for room, _ in rooms if fx.name.casefold().startswith(room.casefold())), None)
+    if own is None:
+        return None
+    for room, (count, share) in rooms:  # another room's uses, with that room's own fixture of this kind kept
+        other = kept.get(f"{room} {base}".casefold())
+        if room == own or other is None or other.kind != fx.kind:
+            continue
+        if share >= ROOM_SPLIT_SHARE and count >= MIN_ROOM_USES:
+            reasons = [f"{count} of its uses ({share:.0%}) are in {room}, which has its own {base.lower()}"]
+            level = _level(base_score + (1 if share >= 0.3 else 0))
+            return Recommendation(fid, "move", [other.name], fx.kind, level, reasons, rooms=[room], joins=[other.id])
+    return None

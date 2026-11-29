@@ -229,3 +229,77 @@ def test_the_sure_list_reads_as_it_will_be_done_and_leaves_the_book_alone():
     assert kitchen == ["Keep it as Kitchen Faucet", "Add it to Kitchen Faucet"]
     assert book.to_dict() == before
     assert [rec.text for rec in accept_sure(book, None, list(book.fixtures))] == [rec.text for _, rec in plan]
+
+
+# --- kept fixtures, checked again --------------------------------------------------------------------------------------
+
+
+def test_a_kept_fixture_with_no_uses_left_is_to_be_removed_and_removing_unsorts_its_uses():
+    from flowprint_engine import recheck
+
+    book = house()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Laundry Room Faucet")
+    for r in book.uses_of(faucet.id):
+        r.fixture = None
+    rec = recheck(book, faucet.id)
+    assert (rec.action, rec.text, rec.confidence) == ("remove", "Remove it", "high")
+    shower = by_kind(book, "shower")
+    book.rename(shower.id, "Primary Bath Shower")
+    book.remove(shower.id)
+    assert shower.id not in book.fixtures and len(book.unsorted()) == 80
+
+
+def test_a_kept_fixture_an_appliance_follows_is_renamed_or_added_to_it():
+    from flowprint_engine import ApplianceHint, recheck
+
+    book = house()
+    for u in uses(30, 1.6, 14, 6, at=5 * 10**6):
+        book.add(u, {"sensor.laundry_power": "on"})
+    for r in book.records:
+        r.context.setdefault("sensor.laundry_power", "off")
+    book.regroup()
+    fill = next(f for f in book.fixtures.values() if not f.confirmed and f.kind == "faucet"
+                and all(r.context["sensor.laundry_power"] == "on" for r in book.uses_of(f.id)))
+    book.rename(fill.id, "Faucet")  # kept by mistake under its shape's name
+    hints = Hints(appliances=[ApplianceHint("sensor.laundry_power", "Laundry", 20)])
+    rec = recheck(book, fill.id, hints)
+    assert (rec.action, rec.names, rec.kind) == ("rename", ["Laundry"], "appliance")
+    apply(book, rec)
+    assert book.fixtures[fill.id].name == "Laundry" and book.fixtures[fill.id].kind == "appliance"
+
+
+def test_a_kept_fixture_still_named_for_its_shape_is_renamed_for_its_room_or_joins_it():
+    from flowprint_engine import recheck
+
+    book = house()
+    shower = by_kind(book, "shower")
+    book.rename(shower.id, "Shower 2")
+    assert recheck(book, shower.id).text == "Rename it Primary Bath Shower"
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    for u in uses(25, 0.6, 140, 4, at=3 * 10**6):
+        book.add(u, ctx("Kitchen", hot=0.08))
+    book.regroup()
+    other = next(f for f in book.fixtures.values() if not f.confirmed and f.kind == "faucet")
+    book.rename(other.id, "Faucet 3")
+    assert recheck(book, other.id).text == "Add it to Kitchen Faucet"
+
+
+def test_a_room_named_fixture_moves_another_rooms_uses_but_is_never_merged_into_it():
+    from flowprint_engine import recheck
+
+    book = house()
+    quick = by_kind(book, "faucet")
+    book.rename(quick.id, "Kitchen Faucet")
+    for i, u in enumerate(uses(40, 0.6, 110, 9, at=7 * 10**6)):  # a bathroom faucet's crowd, half of it kitchen uses
+        book.add(u, ctx("Primary Bath" if i % 2 else "Kitchen", hot=0.08))
+    book.regroup()
+    slow = next(f for f in book.fixtures.values() if not f.confirmed and f.kind == "faucet")
+    book.rename(slow.id, "Primary Bath Faucet")
+    rec = recheck(book, slow.id)
+    assert rec.action == "move" and rec.text == "Move its Kitchen uses to Kitchen Faucet"
+    before = len(book.uses_of(quick.id))
+    apply(book, rec)
+    assert slow.id in book.fixtures and len(book.uses_of(quick.id)) == before + 20
+    assert all(r.context["room"] == "Primary Bath" for r in book.uses_of(slow.id))

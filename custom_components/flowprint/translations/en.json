@@ -72,6 +72,7 @@
         "title": "Flowprint",
         "menu_options": {
           "review": "Review fixtures",
+          "check_kept": "Check kept fixtures",
           "rooms": "Rooms and appliances",
           "leaks": "Leak alerts"
         }
@@ -135,6 +136,13 @@
           "name": "Name",
           "kind": "Kind"
         }
+      },
+      "check_kept": {
+        "title": "{position}: {name}",
+        "description": "{name} has {uses} uses.\n\n**Recommended: {recommendation}** ({confidence} confidence), because {reasons}.\n\nAccept it, leave {name} as it is, or remove it (its uses go back to Other).",
+        "data": {
+          "choice": "Do"
+        }
       }
     },
     "error": {
@@ -142,7 +150,8 @@
       "cant_do": "That can't be done with this fixture any more; skip it."
     },
     "abort": {
-      "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later."
+      "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later.",
+      "kept_all_good": "Your kept fixtures look right: Flowprint has nothing new to say about them."
     }
   },
   "selector": {
@@ -171,6 +180,13 @@
         "accept_all": "Accept the sure ones, then go through the rest",
         "one_by_one": "Go through every one myself"
       }
+    },
+    "check_choice": {
+      "options": {
+        "accept": "Accept the recommendation",
+        "leave": "Leave it as it is",
+        "remove": "Remove it"
+      }
     }
   },
   "entity": {
@@ -188,6 +204,15 @@
         "name": "Uses today"
       },
       "last_used": {
+        "name": "Last used"
+      },
+      "other_uses_today": {
+        "name": "Uses today"
+      },
+      "other_water_today": {
+        "name": "Water today"
+      },
+      "other_last_used": {
         "name": "Last used"
       }
     },
@@ -352,6 +377,16 @@
     "accept_sure": {
       "name": "Accept the sure recommendations",
       "description": "Does every high-confidence recommendation at once."
+    },
+    "remove_fixture": {
+      "name": "Remove a fixture",
+      "description": "Removes a fixture kept by mistake: its device goes, and its uses count as Other again.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        }
+      }
     }
   }
 }

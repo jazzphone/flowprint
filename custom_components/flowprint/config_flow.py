@@ -48,7 +48,7 @@ from .const import (
     WET_AREA_WORDS,
 )
 from .core import is_fan, power_peaks, room_of
-from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recommend
+from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recheck, recommend
 from .engine.fixtures import KIND_NAMES
 from .engine.power import scan
 
@@ -345,7 +345,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._opts = {k: (list(v) if isinstance(v, list) else v) for k, v in self.config_entry.options.items()}
         self._opts[CONF_APPLIANCES] = [dict(a) for a in self.config_entry.options.get(CONF_APPLIANCES, [])]
-        return self.async_show_menu(step_id="init", menu_options=["review", "rooms", "leaks"])
+        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "rooms", "leaks"])
 
     def _finish(self) -> ConfigFlowResult:
         return self.async_create_entry(data=self._opts)
@@ -477,3 +477,56 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             "confidence": rec.confidence,
             "reasons": "; ".join(rec.reasons) or "nothing more to go on",
         }
+
+    # --- the kept fixtures, checked again ---
+
+    def _kept_to_check(self) -> list[str]:
+        fp = self._fp()
+        kept = [f for f in fp.book.fixtures.values() if f.confirmed and not f.ignored]
+        kept.sort(key=lambda f: -sum(r.volume for r in fp.book.uses_of(f.id)))
+        return [f.id for f in kept if recheck(fp.book, f.id, fp.hints) is not None]
+
+    async def async_step_check_kept(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Each kept fixture Flowprint now has something to say about, one by one."""
+        fp = self._fp()
+        book = fp.book
+        errors: dict[str, str] = {}
+        if user_input is None:
+            self._queue, self._done = self._kept_to_check(), 0
+            if not self._queue:
+                return self.async_abort(reason="kept_all_good")
+        elif self._queue:
+            fid = self._queue.pop(0)
+            choice = user_input.get("choice", "accept")
+            rec = recheck(book, fid, fp.hints) if fid in book.fixtures else None
+            try:
+                if choice == "accept" and rec is not None:
+                    apply(book, rec)
+                elif choice == "remove" and fid in book.fixtures:
+                    book.remove(fid)
+            except FixtureError:
+                errors["base"] = "cant_do"
+            self._done += 1
+            if choice != "leave":
+                self._saved()
+        self._queue = [fid for fid in self._queue if fid in book.fixtures and recheck(book, fid, fp.hints)]
+        if not self._queue:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        fid = self._queue[0]
+        rec = recheck(book, fid, fp.hints)
+        choices = ["accept", "leave"] if rec.action == "remove" else ["accept", "leave", "remove"]
+        schema = vol.Schema({
+            vol.Required("choice", default="accept"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=choices, translation_key="check_choice")
+            ),
+        })
+        rs = book.uses_of(fid)
+        return self.async_show_form(
+            step_id="check_kept", data_schema=schema, errors=errors,
+            description_placeholders={
+                "position": f"{self._done + 1} of {self._done + len(self._queue)}",
+                "name": book.fixtures[fid].name, "uses": str(len(rs)),
+                "recommendation": rec.text, "confidence": rec.confidence, "reasons": "; ".join(rec.reasons),
+            },
+        )
+

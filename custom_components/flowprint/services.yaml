@@ -89,3 +89,9 @@ accept_recommendation:
       selector:
         text:
 accept_sure:
+remove_fixture:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:

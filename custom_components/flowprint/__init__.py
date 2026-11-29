@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LEAK_KINDS
 from .core import Flowprint
-from .engine import KINDS, FixtureError, accept_sure, apply, recommend
+from .engine import KINDS, FixtureError, accept_sure, apply, recheck, recommend
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -113,11 +113,17 @@ def _register_services(hass: HomeAssistant) -> None:
     )
 
     def accept_one(fp: Flowprint, d) -> None:
-        if d["fixture_id"] not in fp.book.fixtures:
+        fx = fp.book.fixtures.get(d["fixture_id"])
+        if fx is None:
             raise FixtureError(f"no fixture {d['fixture_id']}")
-        apply(fp.book, recommend(fp.book, d["fixture_id"], fp.hints))
+        rec = recheck(fp.book, fx.id, fp.hints) if fx.confirmed else recommend(fp.book, fx.id, fp.hints)
+        if rec is None:
+            raise FixtureError(f"Flowprint has nothing to recommend for {fx.name}")
+        apply(fp.book, rec)
 
     hass.services.async_register(DOMAIN, "accept_recommendation", correction(accept_one), FIXTURE)
+    hass.services.async_register(DOMAIN, "remove_fixture", correction(lambda fp, d: fp.book.remove(d["fixture_id"])),
+                                 FIXTURE)
     hass.services.async_register(
         DOMAIN, "accept_sure",
         correction(lambda fp, d: accept_sure(fp.book, fp.hints, [f.id for f in fp.book.fixtures.values()])),
@@ -147,9 +153,16 @@ def _register_services(hass: HomeAssistant) -> None:
 
 
 def _recommendation(fp: Flowprint, f) -> dict[str, Any] | None:
-    if f.confirmed or f.ignored or not fp.book.uses_of(f.id):
+    if f.ignored:
         return None
-    rec = recommend(fp.book, f.id, fp.hints)
+    if f.confirmed:
+        rec = recheck(fp.book, f.id, fp.hints)
+    elif fp.book.uses_of(f.id):
+        rec = recommend(fp.book, f.id, fp.hints)
+    else:
+        rec = None
+    if rec is None:
+        return None
     return {"action": rec.action, "text": rec.text, "names": rec.names, "kind": rec.kind,
             "confidence": rec.confidence, "reasons": rec.reasons, "rooms": rec.rooms, "joins": rec.joins}
 

@@ -1,4 +1,9 @@
-"""Sensors: each kept fixture's uses and water today and when it was last used; the last use; what to review."""
+"""Sensors: each kept fixture's uses and water today and when it was last used; Other (everything not in a kept
+fixture), so the kept fixtures and Other add up to all the water; the last use; what to review.
+
+The day's counts are totals that start again at midnight (state class total, last reset the day's start), not totals
+that only rise: a use regrouped into another fixture during the day lowers this one's, and Home Assistant's Energy
+dashboard must take that as less water, not as a meter reset that would count the day twice."""
 
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import FlowprintConfigEntry
 from .const import DOMAIN, REVIEW_SHARE, REVIEW_USES, SIGNAL_FIXTURES
 from .engine.fixtures import KIND_NAMES
-from .entity import FixtureEntity, FlowprintEntity, find_device
+from .entity import FixtureEntity, FlowprintEntity, find_device, other_device
 
 FIXTURE_KEYS = ("uses_today", "water_today", "last_used")
 
@@ -25,7 +30,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FlowprintConfigEntry, add: AddConfigEntryEntitiesCallback
 ) -> None:
     fp = entry.runtime_data
-    add([LastUse(fp), WaterToday(fp), ToReview(fp)])
+    add([LastUse(fp), WaterToday(fp), ToReview(fp), OtherUsesToday(fp), OtherWaterToday(fp), OtherLastUsed(fp)])
     have: set[str] = set()
 
     @callback
@@ -89,12 +94,16 @@ class WaterToday(FlowprintEntity, SensorEntity):
 
     _attr_translation_key = "water_today"
     _attr_device_class = SensorDeviceClass.WATER
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 1
 
     def __init__(self, fp) -> None:
         super().__init__(fp, "water_today")
+
+    @property
+    def last_reset(self):
+        return dt_util.start_of_local_day()
 
     @property
     def native_value(self) -> float:
@@ -136,7 +145,11 @@ class ToReview(FlowprintEntity, SensorEntity):
 class UsesToday(FixtureEntity, SensorEntity):
     _attr_translation_key = "uses_today"
     _attr_icon = "mdi:counter"
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_state_class = SensorStateClass.TOTAL
+
+    @property
+    def last_reset(self):
+        return dt_util.start_of_local_day()
 
     def __init__(self, fp, fid) -> None:
         super().__init__(fp, fid, "uses_today")
@@ -149,12 +162,16 @@ class UsesToday(FixtureEntity, SensorEntity):
 class FixtureWaterToday(FixtureEntity, SensorEntity):
     _attr_translation_key = "water_today"
     _attr_device_class = SensorDeviceClass.WATER
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 1
 
     def __init__(self, fp, fid) -> None:
         super().__init__(fp, fid, "water_today")
+
+    @property
+    def last_reset(self):
+        return dt_util.start_of_local_day()
 
     @property
     def native_value(self) -> float:
@@ -172,3 +189,65 @@ class LastUsed(FixtureEntity, SensorEntity):
     def native_value(self):
         rs = self.fp.book.uses_of(self.fid)
         return dt_util.utc_from_timestamp(max(r.start for r in rs)) if rs else None
+
+
+class _Other(FlowprintEntity):
+    """Everything not in a kept fixture: candidates, uses unsorted, fixtures said not to be one."""
+
+    def __init__(self, fp, key: str) -> None:
+        super().__init__(fp, f"other_{key}")
+        self._attr_device_info = other_device(fp)
+
+    def _uses(self, since: float = 0.0) -> list:
+        kept = {f.id for f in self.fp.kept()}
+        return [r for r in self.fp.book.records if r.fixture not in kept and r.start >= since]
+
+
+class OtherUsesToday(_Other, SensorEntity):
+    _attr_translation_key = "other_uses_today"
+    _attr_icon = "mdi:counter"
+    _attr_state_class = SensorStateClass.TOTAL
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "uses_today")
+
+    @property
+    def last_reset(self):
+        return dt_util.start_of_local_day()
+
+    @property
+    def native_value(self) -> int:
+        return len(self._uses(self.fp.today_start()))
+
+
+class OtherWaterToday(_Other, SensorEntity):
+    _attr_translation_key = "other_water_today"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "water_today")
+
+    @property
+    def last_reset(self):
+        return dt_util.start_of_local_day()
+
+    @property
+    def native_value(self) -> float:
+        return round(sum(r.volume for r in self._uses(self.fp.today_start())), 2)
+
+
+class OtherLastUsed(_Other, SensorEntity):
+    _attr_translation_key = "other_last_used"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "last_used")
+
+    @property
+    def native_value(self):
+        rs = self._uses()
+        return dt_util.utc_from_timestamp(max(r.start for r in rs)) if rs else None
+

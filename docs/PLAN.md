@@ -161,6 +161,15 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   candidates that are one kitchen faucet read "Keep it as Kitchen Faucet", then "Add it to Kitchen Faucet", not
   "Keep it as Kitchen Faucet" twice.
 
+- **0.2.3.** Kept fixtures are checked again (`recheck`, Configure → Check kept fixtures): remove one with no uses
+  left; add one an appliance follows to that appliance's fixture, or rename it for it; rename one still named for its
+  shape for its room, or add it to the kept fixture of that name; move another room's uses out of a room-named fixture
+  to that room's own (on a real house, 54 kitchen uses had landed in a bathroom faucet that runs the same way). A
+  fixture named for a room is never merged into another room's. `remove_fixture`. **Other**: a device for everything
+  not in a kept fixture, so the kept fixtures and Other add up to the meter. The day's water and uses are totals reset
+  at midnight (state class total, last reset the day's start), not totals that only rise: a use regrouped to another
+  fixture during the day lowers one, and the Energy dashboard must take that as less water, not as a meter reset.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

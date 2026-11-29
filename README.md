@@ -26,6 +26,8 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
   - **Repeated refills**: the same small refill comes again and again with no one around (a toilet leaking into its
     bowl).
   - **Unusual use**: a big use happens in the quiet hours or while you're away, with no appliance running.
+- **Other**, a device for everything not in a fixture you kept (candidates, unsorted uses, ones you said aren't
+  fixtures), so your fixtures and Other always add up to all your water.
 - **Last use** and **Water today** sensors for the whole house, and a **Fixtures to review** count.
 - An event for every use (`flowprint_use`) and every leak alert (`flowprint_leak`), for your automations.
 - Optionally, it **closes your shut-off valve** when a leak is certain.
@@ -122,6 +124,12 @@ A recommendation is one of four things:
   candidates.
 - **It's** an appliance whose running sensor follows it ("Laundry").
 
+**Fixtures you've kept are checked again** as Flowprint learns more: Configure → **Check kept fixtures**. It may
+recommend removing one with no uses left, adding one to an appliance once a circuit shows it's the washer's, renaming
+one still named for its shape ("Faucet 2") for its room, or moving another room's uses out of a fixture (kitchen uses
+that landed in a bathroom faucet that runs the same way). It never merges a fixture you named for a room into another
+room's. `flowprint.remove_fixture` removes one you kept by mistake.
+
 Its confidence adds up the evidence: how many uses it has, how clearly one room (or its exhaust fan) goes with it, how
 strongly an appliance follows it, and whether its hot water fits (a shower is hot, a toilet cold).
 
@@ -158,6 +166,13 @@ actions:
       message: "{{ trigger.event.data.text }}"
 ```
 
+## In the Energy dashboard
+
+Your fixtures can show as individual water devices in the Energy dashboard: Settings → Dashboards → Energy → Water
+consumption → **Add device**, and pick each fixture's **Water today** sensor (and Other's). They count the same water
+as your meter, split by fixture. If you already list an appliance's own water sensor there (a washer that reports its
+water), list either it or Flowprint's fixture for it, not both, or that water is counted twice.
+
 ## For automations and dashboards
 
 - **`flowprint_use`** fires after every use with `fixture`, `fixture_id`, `use_id`, `start`, `duration_s`, `flow_lpm`,
@@ -175,6 +190,7 @@ actions:
 | `flowprint.merge_fixtures` | Two fixtures are one |
 | `flowprint.split_fixture` / `flowprint.split_by_room` | One fixture is really several |
 | `flowprint.relabel_use` | Moves one use to another fixture, or to none |
+| `flowprint.remove_fixture` | Removes a fixture kept by mistake; its uses count as Other again |
 | `flowprint.regroup` | Regroups now instead of tonight |
 | `flowprint.clear_leaks` | Turns the leak sensors off |
 

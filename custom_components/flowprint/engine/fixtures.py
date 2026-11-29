@@ -397,6 +397,28 @@ class Book:
                                       share=on, name=self._free_name_like(name, fid), entity_id=key))
         return out
 
+    def remove(self, fid: str) -> None:
+        """A fixture kept by mistake: it goes, and its uses are unsorted again (even ones moved to it by hand)."""
+        self._get(fid)
+        for r in self.records:
+            if r.fixture == fid:
+                r.fixture, r.pinned = None, False
+        del self.fixtures[fid]
+
+    def move_room(self, fid: str, room: str, into: str) -> Fixture:
+        """A fixture's uses credited to one room are another kept fixture's (kitchen uses that landed in a bathroom
+        faucet, which runs the same way): they move there, and its shape goes along so they stay."""
+        fx, target = self._get(fid), self._get(into)
+        members = [r for r in self.records if r.fixture == fid]
+        credited = self._credited_rooms(members)
+        moved = [r for r in members if credited.get(r.id) == room]
+        if not moved:
+            raise FixtureError(f"none of {fx.name}'s uses are in {room}")
+        for r in moved:
+            r.fixture = into
+        target.parts += [Part(p.center, p.spread) for p in fx.parts]
+        return target
+
     def relabel(self, rid: str, fid: str | None) -> Record:
         """Put one use with a fixture (or with none: it was no fixture's), and keep it there."""
         rec = next((r for r in self.records if r.id == rid), None)
