@@ -28,6 +28,9 @@
     "button": {
       "clear_leaks": {
         "default": "mdi:water-check"
+      },
+      "teach": {
+        "default": "mdi:school-outline"
       }
     },
     "select": {

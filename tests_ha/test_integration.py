@@ -529,3 +529,14 @@ async def test_teaching_an_appliance_counts_every_fill_until_its_time_is_up(hass
     await hass.async_block_till_done()
     (ev,) = taught
     assert ev.data["uses"] == 3 and entry.runtime_data.book.fixtures[ev.data["fixture_id"]].kind == "appliance"
+
+
+async def test_each_kept_fixture_has_a_teach_button(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    assert hass.states.get("button.hall_toilet_teach") is not None
+    taught = async_capture_events(hass, "flowprint_taught")
+    await hass.services.async_call("button", "press", {"entity_id": "button.hall_toilet_teach"}, blocking=True)
+    assert entry.runtime_data.teaching["fixture_id"] == "f1"
+    await flush(hass, freezer)
+    (ev,) = taught
+    assert ev.data["fixture_id"] == "f1" and ev.data["uses"] == 1 and entry.runtime_data.last_use.pinned

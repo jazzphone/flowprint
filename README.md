@@ -213,8 +213,8 @@ fixture for it, from its flow so far, how long it has run and the room sensors. 
 in the few minutes after it stops) and that use is labeled: Flowprint keeps it there and learns from it. Its
 attributes say what else it could be (`guess`), the use that just ended (`use_id`), and any teaching.
 
-**Teach a fixture** when you want Flowprint to know one for sure: call `flowprint.teach` with the fixture (or a
-`name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use
+**Teach a fixture** when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
+or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use
 that follows as that fixture: a new one is kept straight away. For an appliance, set `appliance: true`: every fill
 in the next 90 minutes (or the minutes you give) is its, until `flowprint.stop_teaching`. `flowprint_taught` fires
 when it's done, with what it learned, and `clean: false` if something else ran at the same time (run it again).

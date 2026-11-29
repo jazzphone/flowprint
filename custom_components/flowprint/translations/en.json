@@ -236,6 +236,9 @@
     "button": {
       "clear_leaks": {
         "name": "Clear leak alerts"
+      },
+      "teach": {
+        "name": "Teach"
       }
     },
     "select": {
