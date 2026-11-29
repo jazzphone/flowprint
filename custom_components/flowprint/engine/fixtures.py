@@ -12,6 +12,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
+from .hints import ROOM, ROOMS, Hints
 from .splitter import Use
 from .units import GPM
 
@@ -30,6 +31,19 @@ BANDWIDTH = 1.0  # units
 MODES_MERGE = 0.6  # units; crowds whose centers are this close are one
 MIN_USES = 6  # a crowd this big is a candidate fixture
 SAME_CANDIDATE = 1.0  # units; a regrouped candidate this close to an old one is the old one, name and all
+
+# --- hints ----------------------------------------------------------------------------------------------------------
+# A use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
+# house's uses (lift of 1 or more), the one most recently active, else the most typical.
+# A fixture's uses come from several rooms when at least two each hold this share (and MIN_ROOM_USES): split by room.
+ROOM_SPLIT_SHARE = 0.12
+MIN_ROOM_USES = 5
+# A fixture is in a room when this share of its uses come from it.
+ROOM_SHARE = 0.6
+# A fixture is an appliance's when this share of its uses start while it runs, this many times more often than the
+# house's uses do.
+APPLIANCE_SHARE = 0.6
+APPLIANCE_LIFT = 3.0
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
 KIND_NAMES = {
@@ -132,6 +146,18 @@ class FixtureError(ValueError):
     """A correction that cannot be made, and why."""
 
 
+@dataclass(slots=True)
+class Suggestion:
+    """Something the hints say about a fixture, for a person to accept or not."""
+
+    action: str  # "split_by_room", "name", "appliance"
+    text: str
+    share: float
+    name: str | None = None  # the name it suggests
+    room: str | None = None
+    entity_id: str | None = None
+
+
 # --- the book -------------------------------------------------------------------------------------------------------
 
 
@@ -164,7 +190,8 @@ class Book:
             adjusted=use.adjusted,
             context=dict(context or {}),
         )
-        rec.fixture = self._fits(rec.point, self.fixtures.values())
+        fixtures = list(self.fixtures.values())
+        rec.fixture = self._place(rec, fixtures, self._profiles(fixtures))
         self.records.append(rec)
         return rec
 
@@ -185,11 +212,12 @@ class Book:
         """Group the uses again: confirmed fixtures keep theirs, the rest crowd into candidates."""
         kept = [f for f in self.fixtures.values() if f.confirmed or f.ignored]
         self._refit(kept)
+        profiles = self._profiles(kept)
         pool: list[Record] = []
         for r in self.records:
             if r.pinned:
                 continue
-            r.fixture = self._fits(r.point, kept)
+            r.fixture = self._place(r, kept, profiles)
             if r.fixture is None:
                 pool.append(r)
         old = [f for f in self.fixtures.values() if not (f.confirmed or f.ignored)]
@@ -287,10 +315,75 @@ class Book:
                 kind = guess_kind(flow, duration)
                 target = Fixture(id=self._fixture_id(), name=self._free_name(kind), kind=kind, parts=[part])
                 self.fixtures[target.id] = target
+            target.confirmed = True  # a person split it: each part is kept
             for r in group:
                 r.fixture = target.id
             out.append(target)
         self._refit(out)
+        return out
+
+    def split_by_room(self, fid: str) -> list[Fixture]:
+        """One fixture per room its uses come from (two identical toilets): the same shape, told apart by the room.
+
+        Each room holding ROOM_SPLIT_SHARE of the uses gets a fixture named for it; uses from no room, or a room with
+        too few, stay with the biggest. Afterward a new use goes to the look-alike its room matches.
+        """
+        fx = self._get(fid)
+        members = [r for r in self.records if r.fixture == fid]
+        credited = self._credited_rooms(members)
+        rooms = _shares(credited, len(members))
+        big = [room for room, (n, share) in rooms.items() if share >= ROOM_SPLIT_SHARE and n >= MIN_ROOM_USES]
+        if len(big) < 2:
+            raise FixtureError(f"{fx.name}'s uses don't come from two rooms")
+        big.sort(key=lambda room: -rooms[room][0])
+        base = KIND_NAMES.get(fx.kind, "Fixture")
+        out = []
+        for k, room in enumerate(big):
+            if k == 0:
+                target = fx
+            else:
+                target = Fixture(
+                    id=self._fixture_id(), name="", kind=fx.kind,
+                    parts=[Part(p.center, p.spread) for p in fx.parts],
+                )
+                self.fixtures[target.id] = target
+            target.name = self._free_name_like(f"{room} {base}", target.id)
+            target.confirmed = True
+            for r in members:
+                if credited.get(r.id) == room:
+                    r.fixture = target.id
+            out.append(target)
+        return out
+
+    def suggestions(self, fid: str, hints: Hints | None = None) -> list[Suggestion]:
+        """What the hints say about a fixture: it is in one room, its uses come from several, or it is an appliance's."""
+        fx = self._get(fid)
+        members = [r for r in self.records if r.fixture == fid]
+        if not members:
+            return []
+        out: list[Suggestion] = []
+        base = KIND_NAMES.get(fx.kind, "Fixture")
+        rooms = _shares(self._credited_rooms(members), len(members))
+        ranked = sorted(rooms.items(), key=lambda kv: -kv[1][0])
+        several = [(room, share) for room, (n, share) in ranked if share >= ROOM_SPLIT_SHARE and n >= MIN_ROOM_USES]
+        if len(several) >= 2:
+            said = " and ".join(f"{room} ({share:.0%})" for room, share in several)
+            out.append(Suggestion("split_by_room", f"Its uses come from {said}: one fixture per room?",
+                                  share=sum(share for _, share in several)))
+        elif ranked and ranked[0][1][1] >= ROOM_SHARE:
+            room, (_, share) = ranked[0]
+            name = self._free_name_like(f"{room} {base}", fid)
+            out.append(Suggestion("name", f"{share:.0%} of its uses are in {room}: name it {name}?", share=share,
+                                  name=name, room=room))
+        names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
+        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS)}):
+            on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
+            seen = [r for r in self.records if key in r.context]
+            base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
+            if on >= APPLIANCE_SHARE and on >= APPLIANCE_LIFT * base_on:
+                name = names.get(key, key)
+                out.append(Suggestion("appliance", f"{on:.0%} of its uses start while {name} runs: it is {name}?",
+                                      share=on, name=self._free_name_like(name, fid), entity_id=key))
         return out
 
     def relabel(self, rid: str, fid: str | None) -> Record:
@@ -344,13 +437,65 @@ class Book:
             raise FixtureError(f"no fixture {fid}")
         return fx
 
-    def _fits(self, p: tuple[float, float], fixtures) -> str | None:
-        best, bd = None, JOIN
-        for f in fixtures:
-            d = f.distance(p)
-            if d <= bd:
-                best, bd = f.id, d
-        return best
+    def _credited_rooms(self, members: list[Record]) -> dict[str, str]:
+        """The room each of a fixture's uses is credited to (uses credited to none are left out)."""
+        if not members:
+            return {}
+        house = Counter(room for r in self.records for room in _active(r))
+        mine = Counter(room for r in members for room in _active(r))
+        lift = {room: (mine[room] / len(members)) / (house[room] / len(self.records)) for room in mine}
+        out = {}
+        for r in members:
+            typical = [room for room in _active(r) if lift[room] >= 1.0]
+            if not typical:
+                continue
+            latest = r.context.get(ROOM)
+            out[r.id] = latest if latest in typical else max(typical, key=lambda room: lift[room])
+        return out
+
+    def _profiles(self, fixtures) -> dict[str, tuple[int, dict[str, Counter]]]:
+        """Each fixture's count of uses, and how often each hint said what among them (each active room apart)."""
+        ids = {f.id for f in fixtures}
+        out: dict[str, tuple[int, dict[str, Counter]]] = {fid: (0, defaultdict(Counter)) for fid in ids}
+        for r in self.records:
+            if r.fixture in ids:
+                n, counts = out[r.fixture]
+                for room in _active(r):
+                    counts[ROOMS][room] += 1
+                for k, v in r.context.items():
+                    if k not in (ROOM, ROOMS):
+                        counts[k][v] += 1
+                out[r.fixture] = (n + 1, counts)
+        return out
+
+    def _place(self, rec: Record, fixtures, profiles) -> str | None:
+        """The fixture a use belongs to: the nearest it fits, or among look-alikes, the one its hints match."""
+        p = rec.point
+        near = [(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN]
+        if len(near) <= 1:
+            return near[0][0].id if near else None
+        values: dict[str, set[str]] = defaultdict(set)
+        for _, counts in profiles.values():
+            for k, c in counts.items():
+                values[k].update(c)
+
+        active = _active(rec)
+
+        def score(f: Fixture, d: float) -> float:
+            n, counts = profiles.get(f.id, (0, {}))
+            s = d * d / 2 - math.log(n + 1)
+            rooms = counts.get(ROOMS, Counter())
+            for room in values.get(ROOMS, set()) | active:  # each room, active or not, as its uses have it
+                p = (rooms[room] + 1) / (n + 2)
+                s -= math.log(p if room in active else 1 - p)
+            for k, v in rec.context.items():
+                if k in (ROOM, ROOMS):
+                    continue
+                c = counts.get(k, Counter())
+                s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))
+            return s
+
+        return min(near, key=lambda fd: score(*fd))[0].id
 
     def _refit(self, fixtures: list[Fixture]) -> None:
         """Each part's center and spread again, from the uses nearest it."""
@@ -377,6 +522,15 @@ class Book:
         self._next_fixture += 1
         return fid
 
+    def _free_name_like(self, name: str, fid: str | None = None) -> str:
+        """name, or name 2, 3... when another fixture has it."""
+        taken = {f.name.casefold() for f in self.fixtures.values() if f.id != fid}
+        out, n = name, 1
+        while out.casefold() in taken:
+            n += 1
+            out = f"{name} {n}"
+        return out
+
     def _free_name(self, kind: str) -> str:
         names = {f.name for f in self.fixtures.values()}
         base = KIND_NAMES[kind]
@@ -384,6 +538,19 @@ class Book:
         while f"{base} {n}" in names:
             n += 1
         return f"{base} {n}"
+
+
+def _active(rec: Record) -> set[str]:
+    """The rooms active when a use started."""
+    if rec.context.get(ROOMS):
+        return set(rec.context[ROOMS].split(","))
+    return {rec.context[ROOM]} if rec.context.get(ROOM) else set()
+
+
+def _shares(credited: dict[str, str], total: int) -> dict[str, tuple[int, float]]:
+    """Each room's count of the credited uses and share of all the fixture's uses."""
+    c = Counter(credited.values())
+    return {room: (n, n / total) for room, n in c.items()} if total else {}
 
 
 def _fit_part(points: list[tuple[float, float]]) -> Part:

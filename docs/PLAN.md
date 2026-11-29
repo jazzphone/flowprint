@@ -50,9 +50,19 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
    - **Entities only for kept fixtures.** Two weeks of a real house make about twenty candidates, most of them a
      sliver of the water. Home Assistant gets entities for the fixtures a person keeps; candidates are for the review,
      biggest first.
-   - **Next: hints.** Flow and duration can't tell two identical toilets apart, or an appliance's fill from a faucet.
-     Hint sensors (an appliance's running state, a room's motion or lights) are recorded with each use (`context`), and
-     the next part of this step uses them to propose splits and to place a use between look-alikes.
+   - **Hints** (`engine/hints.py`). Flow and duration can't tell two identical toilets apart, or an appliance's fill
+     from a faucet; other sensors can. Each use records its context: the room most recently active, every room that
+     turned active within 5 minutes before it (motion sensors turn on again while someone moves about, so a person in
+     the room keeps it active; a light left on doesn't), and each appliance on or off.
+   - **Crediting a room.** A use is credited to one of its active rooms: of those more typical of its fixture than of
+     the house's uses (lift of 1 or more), the most recently active, else the most typical. A busy kitchen, active
+     during many flushes, isn't credited with them.
+   - **Suggestions.** A fixture whose uses come from two or more rooms (12% and 5 uses each) suggests a split by room;
+     one mostly in one room (60%) suggests its name ("Kitchen Faucet"); one whose uses mostly start while an appliance
+     runs (60%, three times the house's rate) suggests the appliance.
+   - **Look-alikes.** Splitting by room makes fixtures with the same shape, named for their rooms. Among fixtures a use
+     fits, it goes to the one its hints match best: its shape distance, how many uses each has, and each room active or
+     not and each appliance on or off as each fixture's uses have them.
 3. **Leaks.** Continuous flow (never zero for hours), repeated refills (the same small use again and again, a toilet
    flapper), too long (a use well past its fixture's usual), unusual (a large use at night or while everyone is away).
    Each is a binary sensor; an optional valve closes on a certain leak.
@@ -73,6 +83,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
 - **2026-11-29, step 2's grouping built.** On the same two weeks: about twenty candidates in 1.3 s, 95% of the water
   in them. Flushes are one tight candidate (flow and duration alone don't separate toilets), showers two, faucets a
   dozen small ones; the unsorted 5% are one-off long uses.
+- **2026-11-29, hints built.** With the bathrooms', kitchen's and laundry room's motion, occupancy and lights: showers
+  are 78-100% in one bathroom each, flushes credit to three bathrooms (and suggest a split by room) with 5% uncredited,
+  the quick faucet uses and the small sips are the kitchen's (a sink, and a refrigerator's ice maker or dispenser).
+  The washer's fills don't stand out: 7.5% of uses start while it runs, spread over candidates, so its fills look like
+  other fixtures. An appliance that reports its own water use could be matched by volume instead.
 
 ## Testing
 

@@ -6,6 +6,10 @@ The export is the REST API's history (GET /api/history/period/<start>?filter_ent
   python tools/replay.py local/flow.json                     # a summary of every use
   python tools/replay.py local/flow.json --uses --day 2026-11-28  # each use of one day
   python tools/replay.py local/flow.json --fixtures --save local/book.json  # the fixtures it groups
+  python tools/replay.py local/flow.json --fixtures --hints local/hints-config.json --hints-history local/hints.json
+
+--hints is a Hints JSON ({"rooms": [{"entity_id", "room"}], "appliances": [{"entity_id", "name", "on_above"}]});
+--hints-history is the same REST history export for those entities.
 """
 
 from __future__ import annotations
@@ -20,7 +24,8 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine_path  # noqa: F401
-from flowprint_engine import GPM, Book, Reading, Splitter
+from flowprint_engine import GPM, Book, Hints, Reading, Splitter, Timeline
+from flowprint_engine.hints import ROOM
 
 TO_LPM = {"gal/min": GPM, "L/min": 1.0, "m³/h": 1000 / 60}
 
@@ -48,6 +53,8 @@ def main() -> int:
     ap.add_argument("--uses", action="store_true", help="print each use")
     ap.add_argument("--fixtures", action="store_true", help="group the uses into fixtures and print them")
     ap.add_argument("--save", type=Path, help="with --fixtures: write the book (fixtures and uses) here as JSON")
+    ap.add_argument("--hints", type=Path, help="with --fixtures: the hint sensors (JSON)")
+    ap.add_argument("--hints-history", type=Path, help="with --hints: their history export")
     a = ap.parse_args()
     tz = ZoneInfo(a.tz)
 
@@ -68,7 +75,9 @@ def main() -> int:
           f"small {sum(u.small for u in uses)}, lost runs {sum(r.lost for r in runs)}")
 
     if a.fixtures:
-        return print_fixtures(uses, days, a.save)
+        hints = Hints.from_dict(json.loads(a.hints.read_text())) if a.hints else None
+        lines = timelines(a.hints_history) if a.hints_history else {}
+        return print_fixtures(uses, days, a.save, hints, lines)
 
     if a.uses:
         print(f"\n{'start':>8} {'secs':>5} {'gal/min':>7} {'peak':>5} {'gal':>6}  notes")
@@ -96,10 +105,21 @@ def main() -> int:
     return 0
 
 
-def print_fixtures(uses, days: int, save: Path | None) -> int:
+def timelines(path: Path) -> dict[str, Timeline]:
+    out: dict[str, Timeline] = {}
+    for rows in json.loads(path.read_text()):
+        if not rows:
+            continue
+        line = out.setdefault(rows[0]["entity_id"], Timeline())
+        for r in rows:
+            line.add(dt.datetime.fromisoformat(r.get("last_changed") or r["last_updated"]).timestamp(), r["state"])
+    return out
+
+
+def print_fixtures(uses, days: int, save: Path | None, hints: Hints | None = None, lines=None) -> int:
     book = Book()
     for u in sorted(uses, key=lambda u: u.start):
-        book.add(u)
+        book.add(u, hints.context(u.start, lines or {}) if hints else None)
     book.regroup()
     if save:
         save.write_text(json.dumps(book.to_dict()))
@@ -119,6 +139,14 @@ def print_fixtures(uses, days: int, save: Path | None) -> int:
         print(f"{f.name:<14} {len(rs):5} {len(rs) / days:6.1f} {med(r.flow for r in rs) / GPM:7.2f} "
               f"{med(r.duration for r in rs):6.0f} {med(r.volume for r in rs) / GPM:6.2f} {vol / GPM:8.1f} "
               f"{vol / total:6.1%}")
+    if hints:
+        print("\nhints")
+        for _, f, rs in rows[:12]:
+            rooms = Counter(r.context.get(ROOM, "-") for r in rs)
+            said = ", ".join(f"{room} {n / len(rs):.0%}" for room, n in rooms.most_common(4))
+            print(f"  {f.name:<12} {said}")
+            for s in book.suggestions(f.id, hints):
+                print(f"  {'':<12} -> {s.text}")
     left = book.unsorted()
     print(f"{'(unsorted)':<14} {len(left):5} {len(left) / days:6.1f} {'':>7} {'':>6} {'':>6} "
           f"{sum(r.volume for r in left) / GPM:8.1f} {sum(r.volume for r in left) / total:6.1%}")
