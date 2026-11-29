@@ -12,7 +12,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from .hints import ROOM, ROOMS, Hints
+from .hints import FANS, HOT, HOT_RATE, ROOM, ROOMS, Hints
 from .splitter import Use
 from .units import GPM
 
@@ -323,13 +323,16 @@ class Book:
         self._refit(out)
         return out
 
-    def split_by_room(self, fid: str) -> list[Fixture]:
+    def split_by_room(self, fid: str, into: dict[str, str] | None = None) -> list[Fixture]:
         """One fixture per room its uses come from (two identical toilets): the same shape, told apart by the room.
 
-        Each room holding ROOM_SPLIT_SHARE of the uses gets a fixture named for it; uses from no room, or a room with
-        too few, stay with the biggest. Afterward a new use goes to the look-alike its room matches.
+        Each room holding ROOM_SPLIT_SHARE of the uses gets a fixture named for it, or, for a room in `into`, joins
+        that kept fixture (more of "Master Bathroom Faucet"). Uses from no room, or a room with too few, stay with
+        the first new one (or, when every room joined another, with this candidate). Afterward a new use goes to the
+        look-alike its room matches.
         """
         fx = self._get(fid)
+        into = into or {}
         members = [r for r in self.records if r.fixture == fid]
         credited = self._credited_rooms(members)
         rooms = _shares(credited, len(members))
@@ -339,16 +342,21 @@ class Book:
         big.sort(key=lambda room: -rooms[room][0])
         base = KIND_NAMES.get(fx.kind, "Fixture")
         out = []
-        for k, room in enumerate(big):
-            if k == 0:
-                target = fx
+        own_used = False
+        for room in big:
+            if room in into and into[room] in self.fixtures:
+                target = self.fixtures[into[room]]
+                target.parts += [Part(p.center, p.spread) for p in fx.parts]  # its shape joins, as in a merge
+            elif not own_used:
+                target, own_used = fx, True
             else:
                 target = Fixture(
                     id=self._fixture_id(), name="", kind=fx.kind,
                     parts=[Part(p.center, p.spread) for p in fx.parts],
                 )
                 self.fixtures[target.id] = target
-            target.name = self._free_name_like(f"{room} {base}", target.id)
+            if room not in into:
+                target.name = self._free_name_like(f"{room} {base}", target.id)
             target.confirmed = True
             for r in members:
                 if credited.get(r.id) == room:
@@ -377,7 +385,7 @@ class Book:
             out.append(Suggestion("name", f"{share:.0%} of its uses are in {room}: name it {name}?", share=share,
                                   name=name, room=room))
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
-        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS)}):
+        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE)}):
             on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
             seen = [r for r in self.records if key in r.context]
             base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
@@ -446,6 +454,10 @@ class Book:
         return [(room, share) for room, (_, share) in
                 sorted(_shares(self._credited_rooms(members), len(members)).items(), key=lambda kv: -kv[1][0])]
 
+    def credited_rooms(self, members: list[Record]) -> dict[str, str]:
+        """The room each of these uses is credited to (uses credited to none are left out)."""
+        return self._credited_rooms(members)
+
     def _credited_rooms(self, members: list[Record]) -> dict[str, str]:
         """The room each of a fixture's uses is credited to (uses credited to none are left out)."""
         if not members:
@@ -472,7 +484,7 @@ class Book:
                 for room in _active(r):
                     counts[ROOMS][room] += 1
                 for k, v in r.context.items():
-                    if k not in (ROOM, ROOMS):
+                    if k not in (ROOM, ROOMS, FANS, HOT_RATE):
                         counts[k][v] += 1
                 out[r.fixture] = (n + 1, counts)
         return out
@@ -498,7 +510,7 @@ class Book:
                 p = (rooms[room] + 1) / (n + 2)
                 s -= math.log(p if room in active else 1 - p)
             for k, v in rec.context.items():
-                if k in (ROOM, ROOMS):
+                if k in (ROOM, ROOMS, FANS, HOT_RATE):
                     continue
                 c = counts.get(k, Counter())
                 s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))

@@ -82,3 +82,10 @@ get_fixtures:
         number:
           min: 0
           max: 100
+accept_recommendation:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+accept_sure:

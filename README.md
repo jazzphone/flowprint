@@ -11,7 +11,7 @@ like a flush while a faucet runs), groups the uses that look alike into fixtures
 
 It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
 
-> **Version 0.1.** Flowprint is new. It was built and tested on one house with a Hydrific Droplet. If something
+> **Version 0.2.** Flowprint is new. It was built and tested on one house with a Hydrific Droplet. If something
 > looks wrong in yours, please [open an issue](https://github.com/jazzphone/flowprint/issues).
 
 ## What you get
@@ -37,13 +37,15 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
   now* (gal/min or L/min), not a running total. A [Hydrific Droplet](https://www.home-assistant.io/integrations/droplet/)
   does (about every 4 seconds). A meter that reports once a minute is enough for some leak alerts, but too slow to
   tell fixtures apart.
-- **Optional but worth it:**
-  - **Motion, occupancy or door sensors, or lights, in your bathrooms, kitchen and laundry room**, each in its area.
-    They tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same
-    apart, and how it names fixtures by their room.
+- **Optional but worth it.** The more of these you have, the surer Flowprint's recommendations are:
+  - **Motion or occupancy sensors, lights and bathroom exhaust fans in your bathrooms, kitchen and laundry room**, each
+    in its area. They tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the
+    same apart, and how it names fixtures by their room. An exhaust fan is the strongest sign of a shower.
+  - **A tank water heater that reports its temperature** (its lower tank, if it reports two). Hot water drawn drops it,
+    so Flowprint can tell hot uses from cold: a shower is always hot, a toilet always cold.
   - **A sensor that says your washer or dishwasher is running**: a "running" sensor, or a power sensor on its
     circuit or plug. It lets Flowprint recognize the machine's fills, and keeps them from looking like a leak at
-    night.
+    night. Flowprint scans your power sensors for you (see below).
 
 ## Install
 
@@ -67,13 +69,16 @@ Setup is four short screens. Only the first one is required.
 
 1. **Your water meter.** Pick the sensor that reports how fast water is flowing now. For a Droplet it's the one named
    like `sensor.droplet_..._flow_rate`.
-2. **Where water gets used.** Flowprint picks the motion, occupancy and presence sensors and lights it finds in areas
-   with names like *bathroom*, *kitchen* and *laundry*. Add or remove any. Each sensor's room is its **area**, so if
-   your sensors aren't in areas yet, put them in areas first (Settings → Areas). Flowprint picks door sensors only
-   if you add them.
-3. **Machines that use water.** Pick sensors that say a washer, dishwasher or other machine is running. For a power
-   sensor, Flowprint shows what it reads right now and asks above how many watts the machine is running. Pick a
-   little above what it draws when it's off (a washer that idles at 3 W and works at 300 W: try 15 or 20).
+2. **Where water gets used.** Flowprint picks the motion and occupancy sensors, lights and exhaust fans it finds in
+   areas with names like *bathroom*, *kitchen* and *laundry* (not cameras, radar or a machine's own lights). Add or
+   remove any. Each sensor's room is its **area**, so if your sensors aren't in areas yet, put them in areas first
+   (Settings → Areas). Flowprint picks door sensors only if you add them.
+3. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
+   heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
+   above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles
+   at 3 W and works at 300 W: try 15 or 20). Not sure which circuit is which? Skip it for now: after a few days,
+   **Configure → Rooms and appliances** scans every power sensor against your water and lists the ones that run with
+   a fixture, with the watts already filled in.
 4. **Leak alerts.**
    - **Quiet hours** are when nobody should be using much water (midnight to 5 a.m. to start).
    - **Away when** is optional: a zone (away when no one is in it, like `zone.home`), an alarm panel (away when
@@ -89,22 +94,36 @@ You can change everything later: Settings → Devices & services → Flowprint �
 
 ## The first days: review your fixtures
 
-Flowprint finds candidate fixtures on its own and names them by their shape ("Toilet 1", "Shower 2", "Faucet 3").
-You tell it which ones are real and what to call them. Until you do, they don't become devices.
+Flowprint finds candidate fixtures on its own and recommends what each one is, with a name, a confidence and its
+reasons. You accept or correct them. Until you do, they don't become devices.
 
 1. Go to Settings → Devices & services → Flowprint → **Configure** → **Review fixtures**.
-2. Flowprint shows one candidate at a time, biggest first, like this one:
+2. First, Flowprint lists the recommendations it's **sure** about, like:
 
-   > About 20 uses a day, typically 2.7 gal/min for 33 s, 1.6 gal each: 27% of your water.
-   > Rooms: Hall Bath 56%, Primary Bath 17%, Guest Bath 14%.
-   > Its uses come from Hall Bath (56%) and Primary Bath (17%) and Guest Bath (14%): one fixture per room?
+   > - Toilet 1: Split it into Hall Bath Toilet, Primary Bath Toilet and Guest Bath Toilet
+   > - Shower 1: Keep it as Primary Bath Shower
+   > - Faucet 1: Keep it as Kitchen Faucet
+   > - Faucet 3: It's Laundry
 
-3. For each, choose:
-   - **A fixture: keep it**, give it a name (Flowprint suggests one from the room) and a kind.
-   - **One per room: split it by room**, when it offers to. Two toilets that work the same can't be told apart by
-     their water. Flowprint splits them by which bathroom was busy, and names each for its room.
-   - **Not a fixture** puts its uses out of the way.
-   - **Not sure: skip it** leaves it for next time.
+   Accept them all with one click, or go through every one yourself.
+3. Then the rest, one at a time, biggest first:
+
+   > About 4.6 uses a day, typically 1.6 gal/min for 14 s, 0.43 gal each: 2% of your water.
+   > **Recommended: It's Laundry** (medium confidence), because 93% of its uses start while Laundry runs; cold water
+   > only.
+
+   Choose **Accept the recommendation**, **Keep it** under your own name and kind, **Not a fixture**, or **Skip it**.
+
+A recommendation is one of four things:
+- **Keep it** as a fixture named for its room and kind ("Kitchen Faucet").
+- **Split it by room**: two toilets that work the same can't be told apart by their water, so Flowprint splits them
+  by which bathroom was busy, and names each for its room.
+- **Add it to** a fixture you already kept: the same faucet used two ways (a quick rinse, a sink full) shows up as two
+  candidates.
+- **It's** an appliance whose running sensor follows it ("Laundry").
+
+Its confidence adds up the evidence: how many uses it has, how clearly one room (or its exhaust fan) goes with it, how
+strongly an appliance follows it, and whether its hot water fits (a shower is hot, a toilet cold).
 
 The **Fixtures to review** sensor tells you when there's something new to look at. Flowprint regroups every night at
 3:30, so give it a few days. Fixtures that run rarely (a bath, a hose) need a few uses before they show up.
@@ -148,7 +167,8 @@ actions:
 
 | Action | What it does |
 |---|---|
-| `flowprint.get_fixtures` | Every fixture, kept or not, with its typical use, rooms, suggestions and recent uses |
+| `flowprint.get_fixtures` | Every fixture, kept or not, with its typical use, rooms, recommendation and recent uses |
+| `flowprint.accept_recommendation` / `flowprint.accept_sure` | Does what Flowprint recommends, for one or for every sure one |
 | `flowprint.rename_fixture` | Names a fixture, which keeps it |
 | `flowprint.set_kind` | Says what kind it is |
 | `flowprint.keep_fixture` / `flowprint.ignore_fixture` | Keeps it as named, or puts it out of the way |
@@ -168,6 +188,9 @@ Flowprint keeps 60 days of uses in Home Assistant's storage.
   within 5 minutes before the water ran. Put the sensors in areas, then Configure → Rooms and appliances.
 - **Every use looks the same, or uses run together.** The flow sensor probably updates too slowly. Flowprint needs a
   reading every few seconds while water runs.
+- **Recommendations are only medium or low.** Give Flowprint more to go on: room sensors or exhaust fans in more
+  rooms, the water heater's temperature, and the appliances the power scan finds (Configure → Rooms and appliances).
+  When you change them, Flowprint reads their history again, so the recommendations improve right away.
 - **A machine's fills keep showing up as Unusual use at night.** Add its running sensor or power sensor under
   Configure → Rooms and appliances.
 

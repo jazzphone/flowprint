@@ -1,12 +1,15 @@
 """Setting Flowprint up, changing it, and reviewing what it found.
 
-Setup: the flow sensor, then the rooms (suggested from areas that have water), the appliances, and the leak alerts.
-Configure: review the fixtures Flowprint found, change the rooms and appliances, or the leak alerts.
+Setup: the flow sensor, then the rooms (suggested from areas that have water, exhaust fans included), the appliances
+and the water heater, and the leak alerts. Configure: review the fixtures Flowprint found (the sure recommendations all
+at once, then the rest one by one), change the rooms and appliances (with a scan of the house's power sensors), or the
+leak alerts.
 """
 
 from __future__ import annotations
 
 import re
+import statistics
 from typing import Any
 
 import voluptuous as vol
@@ -28,6 +31,7 @@ from .const import (
     CONF_QUIET_TO,
     CONF_ROOMS,
     CONF_VALVE,
+    CONF_WATER_HEATER,
     DEFAULT_CONTINUOUS_MINUTES,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_POWER_ON_ABOVE,
@@ -35,18 +39,24 @@ from .const import (
     DEFAULT_QUIET_TO,
     DOMAIN,
     NOT_ROOM_WORDS,
+    POWER_SCAN_DAYS,
+    POWER_SCAN_MIN_USES,
     POWER_WITHIN_S,
     REVIEW_PER_VISIT,
     REVIEW_SHARE,
     REVIEW_USES,
     WET_AREA_WORDS,
 )
-from .core import room_of
-from .engine import GPM, KINDS, FixtureError
+from .core import is_fan, power_peaks, room_of
+from .engine import GPM, KINDS, FixtureError, accept_sure, apply, recommend
+from .engine.fixtures import KIND_NAMES
+from .engine.power import scan
 
 ROOM_FILTER = [
     {"domain": "binary_sensor", "device_class": ["motion", "occupancy", "presence", "door"]},
     {"domain": "light"},
+    {"domain": "fan"},
+    {"domain": "switch"},
 ]
 APPLIANCE_FILTER = [
     {"domain": "binary_sensor"},
@@ -64,14 +74,19 @@ def _words(*texts: str | None) -> set[str]:
 
 
 def suggest_rooms(hass: HomeAssistant) -> list[str]:
-    """Motion and occupancy sensors and lights in areas whose names say they have water.
+    """Motion and occupancy sensors, lights and exhaust fans in areas whose names say they have water.
 
     Left out: a camera's, a radar's or a watch's view of a room, indicator lights, and anything of a machine's (a
-    washer's drum light, its finished sensor), which say nothing about a person in the room.
+    washer's drum light, its finished sensor), which say nothing about a person in the room. A fan's switch is left out
+    when the fan itself is there.
     """
     out = []
-    for ent in er.async_get(hass).entities.values():
-        if ent.disabled or ent.domain not in ("binary_sensor", "light"):
+    ents = er.async_get(hass)
+    fans = {e.entity_id.split(".", 1)[1] for e in ents.entities.values() if e.domain == "fan"}
+    for ent in ents.entities.values():
+        if ent.disabled or ent.domain not in ("binary_sensor", "light", "fan", "switch"):
+            continue
+        if ent.domain == "switch" and (not is_fan(ent.entity_id) or ent.entity_id.split(".", 1)[1] in fans):
             continue
         room = room_of(hass, ent.entity_id)
         if not room or not any(w in room.lower() for w in WET_AREA_WORDS):
@@ -102,6 +117,23 @@ def suggest_appliances(hass: HomeAssistant) -> list[str]:
     return sorted(out)
 
 
+def suggest_water_heater(hass: HomeAssistant) -> str | None:
+    """A tank water heater's temperature sensor: its lower tank if it has one (cold water comes in there)."""
+    best, rank = None, -1
+    for st in hass.states.async_all("sensor"):
+        if st.attributes.get("device_class") != "temperature":
+            continue
+        words = _words(st.entity_id, st.attributes.get("friendly_name"))
+        if not ({"water", "heater"} <= words or "tank" in words):
+            continue
+        if words & {"ambient", "evaporator", "suction", "discharge", "outlet", "set", "target"}:
+            continue
+        r = 3 if words & {"lower", "bottom", "inlet"} else 2 if "tank" in words else 1
+        if r > rank:
+            best, rank = st.entity_id, r
+    return best
+
+
 def _name_of(hass: HomeAssistant, entity_id: str) -> str:
     st = hass.states.get(entity_id)
     name = (st.attributes.get("friendly_name") if st else None) or entity_id.split(".", 1)[-1].replace("_", " ")
@@ -128,6 +160,7 @@ class _Steps:
     _opts: dict[str, Any]
     _pending: list[str]
     _setup: bool
+    _found: dict[str, Any]  # the power scan's matches: entity id -> (fixture name, share, watts)
 
     async def async_step_rooms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -143,6 +176,17 @@ class _Steps:
         })
         return self.async_show_form(step_id="rooms", data_schema=schema)  # type: ignore[attr-defined]
 
+    async def _scan(self) -> None:
+        """Configure only, once Flowprint knows enough uses: which power sensors follow a fixture."""
+        self._found = {}
+        fp = getattr(getattr(self, "config_entry", None), "runtime_data", None)
+        if fp is None or len(fp.book.records) < POWER_SCAN_MIN_USES:
+            return
+        peaks = await power_peaks(self.hass, POWER_SCAN_DAYS)
+        for m in scan(fp.book, peaks):
+            fx = fp.book.fixtures.get(m.fixture_id)
+            self._found[m.entity_id] = (fx.name if fx else m.fixture_id, m.share, m.on_above)
+
     async def async_step_appliances(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             chosen = user_input.get(CONF_APPLIANCES, [])
@@ -152,16 +196,32 @@ class _Steps:
                                     "within_s": 0.0}
                 for eid in chosen
             ]
+            self._opts[CONF_WATER_HEATER] = user_input.get(CONF_WATER_HEATER) or None
             self._pending = [eid for eid in chosen if _is_numeric(self.hass, eid)]
             return await self.async_step_appliance()
+        if not self._setup:
+            await self._scan()
         current = [a["entity_id"] for a in self._opts.get(CONF_APPLIANCES, [])] if CONF_APPLIANCES in self._opts \
             else suggest_appliances(self.hass)
+        current = current + [eid for eid in self._found if eid not in current]
+        heater = self._opts.get(CONF_WATER_HEATER) if CONF_WATER_HEATER in self._opts else suggest_water_heater(self.hass)
+        found = "\n".join(
+            f"- {_name_of(self.hass, eid)} ({eid}) runs with {share:.0%} of {name}'s uses"
+            for eid, (name, share, _) in self._found.items()
+        )
         schema = vol.Schema({
             vol.Optional(CONF_APPLIANCES, description=_suggested(current)): selector.EntitySelector(
                 selector.EntitySelectorConfig(filter=APPLIANCE_FILTER, multiple=True)
             ),
+            vol.Optional(CONF_WATER_HEATER, description=_suggested(heater)): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
+            ),
         })
-        return self.async_show_form(step_id="appliances", data_schema=schema)  # type: ignore[attr-defined]
+        return self.async_show_form(  # type: ignore[attr-defined]
+            step_id="appliances", data_schema=schema,
+            description_placeholders={"found": found or "Nothing yet: Flowprint scans your power sensors once it "
+                                                       "has a few days of water uses."},
+        )
 
     async def async_step_appliance(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """A power sensor's name and the watts above which its machine counts as running."""
@@ -176,9 +236,11 @@ class _Steps:
             return await self.async_step_leaks()
         eid = self._pending[0]
         known = next(a for a in self._opts[CONF_APPLIANCES] if a["entity_id"] == eid)
+        found = getattr(self, "_found", {}).get(eid)
+        watts = known.get("on_above") or (found[2] if found else DEFAULT_POWER_ON_ABOVE)
         schema = vol.Schema({
             vol.Required("name", default=known.get("name") or _name_of(self.hass, eid)): selector.TextSelector(),
-            vol.Required("on_above", default=known.get("on_above") or DEFAULT_POWER_ON_ABOVE): selector.NumberSelector(
+            vol.Required("on_above", default=watts): selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0, max=5000, step=1, mode=selector.NumberSelectorMode.BOX,
                                               unit_of_measurement="W")
             ),
@@ -238,6 +300,7 @@ class FlowprintConfigFlow(_Steps, ConfigFlow, domain=DOMAIN):
         self._opts: dict[str, Any] = {}
         self._data: dict[str, Any] = {}
         self._pending: list[str] = []
+        self._found = {}
         self._setup = True
 
     @staticmethod
@@ -273,9 +336,11 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     def __init__(self) -> None:
         self._opts: dict[str, Any] = {}
         self._pending: list[str] = []
+        self._found = {}
         self._setup = False
         self._queue: list[str] = []
         self._done = 0
+        self._accepted = 0
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._opts = {k: (list(v) if isinstance(v, list) else v) for k, v in self.config_entry.options.items()}
@@ -291,8 +356,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         return self.config_entry.runtime_data
 
     def _candidates(self) -> list[str]:
-        fp = self._fp()
-        book = fp.book
+        book = self._fp().book
         total = sum(r.volume for r in book.records) or 1.0
         rows = []
         for f in book.fixtures.values():
@@ -303,82 +367,113 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             if share >= REVIEW_SHARE or len(rs) >= REVIEW_USES:
                 rows.append((share, f.id))
         rows.sort(reverse=True)
-        return [fid for _, fid in rows[:REVIEW_PER_VISIT]]
+        return [fid for _, fid in rows]
+
+    def _saved(self) -> None:
+        fp = self._fp()
+        fp.save()
+        fp.changed(fixtures=True)
 
     async def async_step_review(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """First the sure recommendations, all at once; then the rest, one by one."""
+        fp = self._fp()
+        if user_input is not None:
+            if user_input.get("choice") == "accept_all":
+                self._accepted = len(accept_sure(fp.book, fp.hints, self._candidates()))
+                self._saved()
+            self._queue = self._candidates()[:REVIEW_PER_VISIT]
+            self._done = 0
+            return await self.async_step_review_one()
+        candidates = self._candidates()
+        if not candidates:
+            return self.async_abort(reason="nothing_to_review")
+        sure = [rec for fid in candidates if (rec := recommend(fp.book, fid, fp.hints)).confidence == "high"]
+        if not sure:
+            self._queue = candidates[:REVIEW_PER_VISIT]
+            self._done = 0
+            return await self.async_step_review_one()
+        schema = vol.Schema({
+            vol.Required("choice", default="accept_all"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=["accept_all", "one_by_one"], translation_key="review_start")
+            ),
+        })
+        return self.async_show_form(
+            step_id="review", data_schema=schema,
+            description_placeholders={
+                "count": str(len(sure)), "others": str(len(candidates) - len(sure)),
+                "sure": "\n".join(f"- {fp.book.fixtures[r.fixture_id].name}: {r.text}" for r in sure),
+            },
+        )
+
+    async def async_step_review_one(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         fp = self._fp()
         book = fp.book
         errors: dict[str, str] = {}
-        if user_input is None:
-            self._queue = self._candidates()
-            self._done = 0
-            if not self._queue:
-                return self.async_abort(reason="nothing_to_review")
-        else:
+        self._queue = [fid for fid in self._queue if fid in book.fixtures and not book.fixtures[fid].confirmed
+                       and not book.fixtures[fid].ignored]
+        if user_input is not None and self._queue:
             fid = self._queue[0]
-            choice = user_input.get("choice", "keep")
+            rec = recommend(book, fid, fp.hints)
+            choice = user_input.get("choice", "accept")
+            name, kind = user_input.get("name") or None, user_input.get("kind") or None
             try:
-                if choice == "keep":
-                    book.rename(fid, user_input.get("name", ""))
-                    book.set_kind(fid, user_input.get("kind", book.fixtures[fid].kind))
-                elif choice == "split_rooms":
-                    for fx in book.split_by_room(fid):
-                        book.set_kind(fx.id, user_input.get("kind", fx.kind))
+                if choice == "accept":
+                    apply(book, rec, name=name if rec.action in ("keep", "appliance") else None, kind=kind)
+                elif choice == "keep_as":
+                    book.rename(fid, name or rec.names[0])
+                    book.set_kind(fid, kind or rec.kind)
                 elif choice == "not_fixture":
                     book.ignore(fid)
             except FixtureError as err:
-                errors["base"] = "name_taken" if "named" in str(err) else "cant_split"
+                errors["base"] = "name_taken" if "named" in str(err) else "cant_do"
             if not errors:
                 self._queue.pop(0)
                 self._done += 1
-                fp.save()
-                fp.changed(fixtures=True)
-            if not self._queue:
-                return self.async_create_entry(data=dict(self.config_entry.options))
+                if choice != "skip":
+                    self._saved()
+        self._queue = [fid for fid in self._queue if fid in book.fixtures and not book.fixtures[fid].confirmed
+                       and not book.fixtures[fid].ignored]
+        if not self._queue:
+            return self.async_create_entry(data=dict(self.config_entry.options))
         fid = self._queue[0]
-        fx = book.fixtures[fid]
-        suggestions = book.suggestions(fid, fp.hints)
-        name = next((s.name for s in suggestions if s.name), fx.name)
-        kind = "appliance" if any(s.action == "appliance" for s in suggestions) else fx.kind
-        choices = ["keep", "not_fixture", "skip"]
-        if any(s.action == "split_by_room" for s in suggestions):
-            choices.insert(1, "split_rooms")
+        rec = recommend(book, fid, fp.hints)
         schema = vol.Schema({
-            vol.Required("choice", default="keep"): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=choices, translation_key="review_choice")
+            vol.Required("choice", default="accept"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=["accept", "keep_as", "not_fixture", "skip"],
+                                              translation_key="review_choice")
             ),
-            vol.Optional("name", default=name): selector.TextSelector(),
-            vol.Required("kind", default=kind): selector.SelectSelector(
+            vol.Optional("name", default=rec.names[0]): selector.TextSelector(),
+            vol.Required("kind", default=rec.kind): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=list(KINDS), translation_key="kind")
             ),
         })
         return self.async_show_form(
-            step_id="review", data_schema=schema, errors=errors,
-            description_placeholders=self._describe(fid, suggestions),
+            step_id="review_one", data_schema=schema, errors=errors,
+            description_placeholders=self._describe(fid, rec),
         )
 
-    def _describe(self, fid: str, suggestions) -> dict[str, str]:
-        fp = self._fp()
-        book = fp.book
+    def _describe(self, fid: str, rec) -> dict[str, str]:
+        book = self._fp().book
         rs = book.uses_of(fid)
         us = self.hass.config.units.volume_unit == "gal"
         per = (lambda liters: f"{liters / GPM:.2f} gal") if us else (lambda liters: f"{liters:.1f} L")
         flow = (lambda lpm: f"{lpm / GPM:.1f} gal/min") if us else (lambda lpm: f"{lpm:.1f} L/min")
-        med = lambda v: sorted(v)[len(v) // 2] if v else 0.0
         days = max(1.0, (max(r.start for r in book.records) - min(r.start for r in book.records)) / 86400) \
             if book.records else 1.0
         total = sum(r.volume for r in book.records) or 1.0
-        secs = med([r.duration for r in rs])
+        secs = statistics.median(r.duration for r in rs) if rs else 0.0
         took = f"{secs:.0f} s" if secs < 120 else f"{secs / 60:.0f} min"
-        where = ", ".join(f"{room} {share:.0%}" for room, share in book.room_shares(fid)[:3])
         return {
             "position": f"{self._done + 1} of {self._done + len(self._queue)}",
+            "accepted": f"Accepted {self._accepted} sure recommendations. " if self._accepted else "",
             "name": book.fixtures[fid].name,
+            "kind": KIND_NAMES.get(rec.kind, "Fixture"),
             "uses": f"{len(rs) / days:.1f}",
-            "flow": flow(med([r.flow for r in rs])),
+            "flow": flow(statistics.median(r.flow for r in rs)) if rs else "?",
             "took": took,
-            "each": per(med([r.volume for r in rs])),
+            "each": per(statistics.median(r.volume for r in rs)) if rs else "?",
             "share": f"{sum(r.volume for r in rs) / total:.0%}",
-            "rooms": where or "no room sensors said",
-            "suggestion": " ".join(s.text for s in suggestions) or "Nothing more to say.",
+            "recommendation": rec.text,
+            "confidence": rec.confidence,
+            "reasons": "; ".join(rec.reasons) or "nothing more to go on",
         }

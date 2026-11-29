@@ -1,0 +1,205 @@
+"""Recommendations, hot water, exhaust fans and the power scan."""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+from flowprint_engine import GPM, Book, FixtureError, Hints, RoomHint, Timeline, Use, accept_sure, apply, recommend
+from flowprint_engine.hints import FAN_AFTER_S, WaterHeaterHint
+from flowprint_engine.power import scan
+
+T0 = 946684800.0  # 2000-01-01
+
+
+def uses(n, gpm, secs, seed, at=0.0):
+    rng = random.Random(seed)
+    out = []
+    for i in range(n):
+        flow = gpm * GPM * rng.uniform(0.96, 1.04)
+        dur = secs * rng.uniform(0.92, 1.08)
+        start = T0 + at + i * 3600
+        out.append(Use(start=start, end=start + dur, flow=flow, peak=flow, volume=flow * dur / 60))
+    return out
+
+
+def ctx(room=None, hot=None, fan=None, **more):
+    c = dict(more)
+    if room:
+        c["room"] = c["rooms"] = room
+    if hot is not None:
+        c["hot"], c["hot_rate"] = ("hot" if hot >= 0.147 else "cold" if hot < 0.044 else "warm"), f"{hot:.4f}"
+    if fan:
+        c["fans"] = fan
+    return c
+
+
+def house(**kw):
+    """Flushes from two bathrooms (cold), a shower (hot, its fan on), kitchen faucet uses (warm)."""
+    book = Book()
+    for i, u in enumerate(uses(60, 3.0, 32, 1)):
+        book.add(u, ctx("Hall Bath" if i % 3 else "Primary Bath", hot=0.01))
+    for u in uses(20, 2.2, 480, 2, at=10**6):
+        book.add(u, ctx("Primary Bath", hot=0.2, fan="Primary Bath"))
+    for u in uses(60, 0.6, 30, 3, at=2 * 10**6):
+        book.add(u, ctx("Kitchen", hot=0.08))
+    book.regroup()
+    return book
+
+
+def by_kind(book, kind):
+    return next(f for f in book.fixtures.values() if f.kind == kind)
+
+
+# --- recommendations -------------------------------------------------------------------------------------------------
+
+
+def test_identical_toilets_in_two_rooms_are_a_sure_split_named_for_each_room():
+    book = house()
+    rec = recommend(book, by_kind(book, "toilet").id)
+    assert rec.action == "split_by_room" and rec.confidence == "high"
+    assert rec.names == ["Hall Bath Toilet", "Primary Bath Toilet"]
+    assert "cold water only" in rec.reasons
+    assert rec.text == "Split it into Hall Bath Toilet and Primary Bath Toilet"
+
+
+def test_a_hot_shower_with_its_fan_is_a_sure_keep_named_for_its_room():
+    book = house()
+    rec = recommend(book, by_kind(book, "shower").id)
+    assert (rec.action, rec.names, rec.confidence) == ("keep", ["Primary Bath Shower"], "high")
+    assert any("fan ran" in r for r in rec.reasons) and "it draws hot water" in rec.reasons
+
+
+def test_a_toilet_shaped_fixture_that_draws_hot_water_is_doubted():
+    book = Book()
+    for u in uses(20, 3.0, 32, 1):
+        book.add(u, ctx("Hall Bath", hot=0.3))
+    book.regroup()
+    (fx,) = book.fixtures.values()
+    rec = recommend(book, fx.id)
+    assert rec.confidence != "high" and any("which a toilet doesn't" in r for r in rec.reasons)
+
+
+def test_a_fixture_like_one_already_kept_is_recommended_to_join_it():
+    book = house()
+    faucet = by_kind(book, "faucet")
+    apply(book, recommend(book, faucet.id))
+    assert book.fixtures[faucet.id].name == "Kitchen Faucet"
+    for u in uses(25, 0.6, 140, 4, at=3 * 10**6):  # longer kitchen uses: another crowd, the same faucet
+        book.add(u, ctx("Kitchen", hot=0.08))
+    book.regroup()
+    other = next(f for f in book.fixtures.values() if not f.confirmed and f.kind == "faucet")
+    rec = recommend(book, other.id)
+    assert rec.action == "merge" and rec.names == ["Kitchen Faucet"] and rec.text == "Add it to Kitchen Faucet"
+    apply(book, rec)
+    assert other.id not in book.fixtures and len(book.uses_of(faucet.id)) == 85
+
+
+def test_a_split_joins_a_room_already_kept():
+    book = house()
+    toilet = by_kind(book, "toilet")
+    hall = book.split_by_room(toilet.id)[0]
+    assert hall.name == "Hall Bath Toilet"
+    book.merge(hall.id, next(f.id for f in book.fixtures.values() if f.name == "Primary Bath Toilet"))
+    book.rename(hall.id, "Hall Bath Toilet")
+    for i, u in enumerate(uses(30, 3.0, 32, 5, at=4 * 10**6)):
+        book.add(u, ctx("Hall Bath" if i % 2 else "Guest Bath", hot=0.01))
+    book.regroup()
+    fresh = next((f for f in book.fixtures.values() if not f.confirmed and f.kind == "toilet"), None)
+    if fresh is not None:  # the new flushes crowd apart from the kept ones
+        rec = recommend(book, fresh.id)
+        assert rec.action == "split_by_room" and hall.id in rec.joins
+        apply(book, rec)
+        assert {f.name for f in book.fixtures.values() if f.confirmed and f.kind == "toilet"} >= {
+            "Hall Bath Toilet", "Guest Bath Toilet"}
+
+
+def test_an_appliance_followed_fixture_is_named_for_the_appliance():
+    book = house()
+    for u in uses(30, 1.6, 14, 6, at=5 * 10**6):
+        book.add(u, ctx(**{"sensor.laundry_power": "on"}))
+    for r in book.records:
+        r.context.setdefault("sensor.laundry_power", "off")
+    book.regroup()
+    fill = next(f for f in book.fixtures.values() if not f.confirmed and abs(f.parts[0].center[1]) < 12)
+    hints = Hints(appliances=[__import__("flowprint_engine").ApplianceHint("sensor.laundry_power", "Laundry", 20)])
+    rec = recommend(book, fill.id, hints)
+    assert (rec.action, rec.names, rec.kind) == ("appliance", ["Laundry"], "appliance")
+
+
+def test_a_fixture_with_no_room_is_kept_by_its_kind_with_low_confidence():
+    book = Book()
+    for u in uses(10, 2.4, 150, 7):
+        book.add(u, {})
+    book.regroup()
+    (fx,) = book.fixtures.values()
+    rec = recommend(book, fx.id)
+    assert rec.confidence == "low" and rec.action == "keep"
+
+
+def test_accepting_the_sure_ones_keeps_the_house_named():
+    book = house()
+    done = accept_sure(book, None, list(book.fixtures))
+    assert len(done) >= 2
+    assert {f.name for f in book.fixtures.values() if f.confirmed} >= {
+        "Hall Bath Toilet", "Primary Bath Toilet", "Primary Bath Shower"}
+
+
+def test_applying_a_merge_whose_target_is_gone_says_so():
+    book = house()
+    rec = recommend(book, by_kind(book, "faucet").id)
+    rec.action, rec.joins = "merge", ["f999"]
+    with pytest.raises(FixtureError):
+        apply(book, rec)
+
+
+# --- hot water and fans ----------------------------------------------------------------------------------------------
+
+
+def tl(*changes):
+    t = Timeline()
+    for at, state in changes:
+        t.add(T0 + at, state)
+    return t
+
+
+def test_the_tanks_drop_per_liter_says_hot_warm_or_cold():
+    hints = Hints(water_heater=WaterHeaterHint("sensor.tank", fahrenheit=True))
+    lines = {"sensor.tank": tl((0, "120"), (200, "110"), (600, "100"), (1200, "104"))}
+    hot = hints.hot_water(T0 + 10, T0 + 500, 70.0, lines)  # 20 °F (11 °C) over 70 L
+    assert hot["hot"] == "hot" and float(hot["hot_rate"]) == pytest.approx(11.11 / 70, rel=0.01)
+    lines = {"sensor.tank": tl((0, "120"), (300, "119.8"))}
+    assert hints.hot_water(T0 + 10, T0 + 40, 6.0, lines)["hot"] == "cold"
+    assert Hints().hot_water(T0, T0 + 10, 5.0, lines) == {}
+
+
+def test_an_exhaust_fan_turned_on_minutes_into_a_shower_counts_and_is_named():
+    hints = Hints(rooms=[RoomHint("fan.primary", "Primary Bath", FAN_AFTER_S, True),
+                         RoomHint("binary_sensor.hall", "Hall Bath")])
+    lines = {"fan.primary": tl((0, "off"), (400, "on")), "binary_sensor.hall": tl((0, "off"))}
+    c = hints.context(T0 + 100, lines)
+    assert c["rooms"] == "Primary Bath" and c["fans"] == "Primary Bath"
+    assert Hints.from_dict(hints.to_dict()) == hints
+
+
+# --- the power scan --------------------------------------------------------------------------------------------------
+
+
+def test_the_power_scan_finds_the_circuit_that_runs_with_a_fixtures_uses():
+    book = house()
+    fills = uses(30, 1.6, 14, 8, at=6 * 10**6)
+    for u in fills:
+        book.add(u, {})
+    book.regroup()
+    end = max(r.end for r in book.records)
+    washer, fridge = [], []
+    rng = random.Random(9)
+    t = T0 - 3600
+    while t < end + 3600:
+        near = any(u.start - 600 <= t <= u.end + 300 for u in fills)
+        washer.append((t, 400.0 if near else 3.0))
+        fridge.append((t, 150.0 if rng.random() < 0.25 else 5.0))  # a compressor's cycles, at no water's pace
+        t += 300
+    (m,) = scan(book, {"sensor.washer_power": washer, "sensor.fridge_power": fridge})
+    assert m.entity_id == "sensor.washer_power" and m.share > 0.9 and 30 <= m.on_above <= 40
+    assert book.fixtures[m.fixture_id].kind == "faucet"

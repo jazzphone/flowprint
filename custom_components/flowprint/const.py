@@ -14,6 +14,7 @@ CONF_VALVE = "valve"
 CONF_CLOSE_VALVE = "close_valve"
 CONF_CONTINUOUS_MINUTES = "continuous_minutes"
 CONF_HISTORY_DAYS = "history_days"
+CONF_WATER_HEATER = "water_heater"  # a tank's temperature sensor, for hot water
 
 DEFAULT_QUIET_FROM = 0
 DEFAULT_QUIET_TO = 5
@@ -21,6 +22,8 @@ DEFAULT_CONTINUOUS_MINUTES = 60
 DEFAULT_HISTORY_DAYS = 14
 DEFAULT_POWER_ON_ABOVE = 15.0  # W
 POWER_WITHIN_S = 600.0
+POWER_SCAN_MIN_USES = 100  # the power scan needs this many uses to say anything
+POWER_SCAN_DAYS = 14
 
 KEEP_DAYS = 60
 STORE_VERSION = 1

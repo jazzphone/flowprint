@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LEAK_KINDS
 from .core import Flowprint
-from .engine import KINDS, FixtureError
+from .engine import KINDS, FixtureError, accept_sure, apply, recommend
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -103,6 +103,17 @@ def _register_services(hass: HomeAssistant) -> None:
         vol.Schema({vol.Required("use_id"): cv.string, vol.Optional("fixture_id"): vol.Any(cv.string, None)}),
     )
 
+    def accept_one(fp: Flowprint, d) -> None:
+        if d["fixture_id"] not in fp.book.fixtures:
+            raise FixtureError(f"no fixture {d['fixture_id']}")
+        apply(fp.book, recommend(fp.book, d["fixture_id"], fp.hints))
+
+    hass.services.async_register(DOMAIN, "accept_recommendation", correction(accept_one), FIXTURE)
+    hass.services.async_register(
+        DOMAIN, "accept_sure",
+        correction(lambda fp, d: accept_sure(fp.book, fp.hints, [f.id for f in fp.book.fixtures.values()])),
+    )
+
     async def regroup(call: ServiceCall) -> None:
         _runtime(hass).regroup()
 
@@ -124,6 +135,14 @@ def _register_services(hass: HomeAssistant) -> None:
         vol.Schema({vol.Optional("recent", default=5): vol.All(int, vol.Range(min=0, max=100))}),
         supports_response=SupportsResponse.ONLY,
     )
+
+
+def _recommendation(fp: Flowprint, f) -> dict[str, Any] | None:
+    if f.confirmed or f.ignored or not fp.book.uses_of(f.id):
+        return None
+    rec = recommend(fp.book, f.id, fp.hints)
+    return {"action": rec.action, "text": rec.text, "names": rec.names, "kind": rec.kind,
+            "confidence": rec.confidence, "reasons": rec.reasons, "rooms": rec.rooms, "joins": rec.joins}
 
 
 def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
@@ -153,6 +172,7 @@ def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
             "volume_l": round(statistics.median(r.volume for r in rs), 2) if rs else None,
             "total_l": round(vol_, 1), "share": round(vol_ / total, 4),
             "rooms": [{"room": room, "share": round(share, 3)} for room, share in book.room_shares(f.id)],
+            "recommendation": _recommendation(fp, f),
             "suggestions": [
                 {"action": s.action, "text": s.text, "name": s.name, "room": s.room, "entity_id": s.entity_id}
                 for s in book.suggestions(f.id, fp.hints)

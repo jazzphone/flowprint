@@ -132,6 +132,27 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   radar's or watch's, an indicator light or a machine's own part (a room named Laundry still counts). Appliance names
   match whole words too ("office" has "ice" in it). That house's 48 became 30, every one a person's room sensor.
 
+- **0.2.0, surer recommendations.** A person reviewing should be able to click straight through the sure ones.
+  - **Hot water** (`hints.py`): a tank water heater's temperature (the lower tank shows it best) drops while hot water
+    is drawn. A use's drop per liter, read 10 minutes after it ends, says hot, warm or cold. On a real house showers
+    dropped the lower tank 19-34 °F (every one at least 1 °F a gallon), flushes about 0.2 °F; it is judged across a
+    fixture's uses, as single small uses are noisy.
+  - **Exhaust fans** count as room sensors, up to 10 minutes after the start (a fan is often switched on, or turned on
+    by the humidity, into a shower), and are kept apart (`fans`) as their room's strongest evidence: on that house the
+    showers ran with their bathroom's fan 90-100% of the time, toilets and faucets 5-15%.
+  - **Recommendations** (`recommend.py`): one per candidate, whole: keep (named for room and kind), split by room
+    (naming every result), add to a kept fixture of that name, or an appliance; with a confidence (high, medium, low)
+    from the evidence and reasons in a person's words. The review accepts every sure one at once, then the rest one by
+    one. On that house a fresh install gets 9 of 16 candidates sure (85% of the water), and accepting them makes the
+    same 11 fixtures the owner had named by hand.
+  - **Power scan** (`power.py`): every power sensor's 5-minute peaks (Home Assistant's statistics) against the uses:
+    a sensor on for most of one fixture's uses, far beyond chance (z of 4), is its machine. Of a house's 18 circuits
+    plus its panel's, it found exactly the laundry and dishwasher circuits, with their watts.
+  - **Reread**: when the hint sensors change, their history is read again for the uses kept, so new sensors count at
+    once.
+  - Fixtures' devices get no suggested area: their names carry the room, and Home Assistant would put the area in
+    front of the entity ids again.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

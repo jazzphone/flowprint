@@ -27,8 +27,9 @@ def set_flow(hass: HomeAssistant, gpm: float) -> None:
     hass.states.async_set(FLOW, str(gpm), FLOW_ATTRS)
 
 
-def book_with(kept: bool, n: int = 30) -> dict:
-    """A stored book with n flushes from the last days: one fixture, named Hall Toilet if kept."""
+def book_with(kept: bool, n: int = 30, rooms: tuple[str, ...] = ()) -> dict:
+    """A stored book with n flushes from the last days: one fixture, named Hall Toilet if kept; from these rooms in
+    turn, if any."""
     book = Book()
     now = dt_util.utcnow().timestamp()
     rng = random.Random(1)
@@ -36,7 +37,9 @@ def book_with(kept: bool, n: int = 30) -> dict:
         flow = 3.0 * GPM * rng.uniform(0.96, 1.04)
         start = now - 86400 * 3 + i * 3600 * 2
         dur = 32 * rng.uniform(0.92, 1.08)
-        book.add(Use(start=start, end=start + dur, flow=flow, peak=flow, volume=flow * dur / 60))
+        ctx = {"room": rooms[i % len(rooms)], "rooms": rooms[i % len(rooms)], "hot": "cold",
+               "hot_rate": "0.0100"} if rooms else {}
+        book.add(Use(start=start, end=start + dur, flow=flow, peak=flow, volume=flow * dur / 60), ctx)
     book.regroup()
     (fx,) = book.fixtures.values()
     if kept:
@@ -173,11 +176,12 @@ async def test_the_review_names_a_candidate(hass: HomeAssistant, hass_storage) -
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "review"})
-    assert result["step_id"] == "review"
-    assert result["description_placeholders"]["position"] == "1 of 1"
-    assert "gal/min" in result["description_placeholders"]["flow"]
+    assert result["step_id"] == "review_one"  # nothing sure (no room sensors), so straight to one by one
+    placeholders = result["description_placeholders"]
+    assert placeholders["position"] == "1 of 1" and "gal/min" in placeholders["flow"]
+    assert placeholders["recommendation"] == "Keep it as Toilet" and placeholders["confidence"] == "low"
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"choice": "keep", "name": "Kids' Toilet", "kind": "toilet"},
+        result["flow_id"], {"choice": "keep_as", "name": "Kids' Toilet", "kind": "toilet"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -263,3 +267,75 @@ async def test_setup_suggests_peoples_room_sensors_and_water_machines(hass: Home
     hass.states.async_set("sensor.office_power", "40", power)  # "office" has "ice" in it, but isn't one
     hass.states.async_set("sensor.crawl_space_dehumidifier_power", "300", power)
     assert suggest_appliances(hass) == ["binary_sensor.washer_running", "sensor.refrigerator_power"]
+
+
+async def test_the_review_accepts_the_sure_ones_at_once(hass: HomeAssistant, hass_storage) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=False, n=60, rooms=("Hall Bath", "Hall Bath", "Primary Bath")))
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "review"})
+    assert result["step_id"] == "review" and result["description_placeholders"]["count"] == "1"
+    assert "Split it into Hall Bath Toilet and Primary Bath Toilet" in result["description_placeholders"]["sure"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"choice": "accept_all"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_bath_toilet_uses_today") is not None
+    assert hass.states.get("sensor.primary_bath_toilet_uses_today") is not None
+
+
+async def test_get_fixtures_says_each_candidates_recommendation(hass: HomeAssistant, hass_storage) -> None:
+    await setup(hass, hass_storage, book_with(kept=False, n=60, rooms=("Hall Bath", "Primary Bath")))
+    report = await hass.services.async_call(DOMAIN, "get_fixtures", {}, blocking=True, return_response=True)
+    (fx,) = report["fixtures"]
+    rec = fx["recommendation"]
+    assert rec["action"] == "split_by_room" and rec["confidence"] == "high"
+    await hass.services.async_call(DOMAIN, "accept_recommendation", {"fixture_id": fx["id"]}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_bath_toilet_uses_today") is not None
+
+
+async def test_hot_water_is_added_to_a_use_ten_minutes_after(hass: HomeAssistant, freezer) -> None:
+    hass.states.async_set("sensor.tank_lower", "120", {"unit_of_measurement": "°F", "device_class": "temperature"})
+    entry = await setup(hass, options={"rooms": [], "appliances": [], "history_days": 0,
+                                       "water_heater": "sensor.tank_lower"})
+    await flush(hass, freezer, gpm=2.2, secs=120)  # a hot draw: the tank drops while it runs and after
+    for temp in ("118", "112", "108"):
+        hass.states.async_set("sensor.tank_lower", temp, {"unit_of_measurement": "°F", "device_class": "temperature"})
+        freezer.tick(dt.timedelta(minutes=2))
+        await hass.async_block_till_done()
+    rec = entry.runtime_data.last_use
+    assert "hot" not in rec.context
+    freezer.tick(dt.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert rec.context["hot"] == "hot"
+
+
+async def test_configure_scans_the_power_sensors(hass: HomeAssistant, hass_storage, monkeypatch) -> None:
+    from custom_components.flowprint import config_flow
+
+    stored = book_with(kept=True, n=120)
+    entry = await setup(hass, hass_storage, stored)
+    fp = entry.runtime_data
+    rng = random.Random(2)
+    for i in range(60):  # faucet uses between the flushes, while the washer is off
+        flow = 0.6 * GPM * rng.uniform(0.96, 1.04)
+        start = min(r.start for r in fp.book.records) + 3600 + i * 3600 * 4
+        fp.book.add(Use(start=start, end=start + 30, flow=flow, peak=flow, volume=flow / 2))
+    fp.book.regroup()
+    starts = sorted(r.start for r in fp.book.records if r.flow > 2 * GPM)
+    first = min(r.start for r in fp.book.records)
+    span = max(r.end for r in fp.book.records) - first
+    peaks = [(t, 400.0 if any(s - 600 <= t <= s + 300 for s in starts) else 3.0)
+             for t in [first - 3600 + 300 * i for i in range(int(span / 300) + 30)]]
+    hass.states.async_set("sensor.washer_power", "3", {"unit_of_measurement": "W", "device_class": "power"})
+
+    async def fake_peaks(hass_, days):
+        return {"sensor.washer_power": peaks}
+
+    monkeypatch.setattr(config_flow, "power_peaks", fake_peaks)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "rooms"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"rooms": []})
+    assert result["step_id"] == "appliances"
+    assert "sensor.washer_power" in result["description_placeholders"]["found"]
+    assert "Hall Toilet" in result["description_placeholders"]["found"]

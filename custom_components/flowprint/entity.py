@@ -11,8 +11,6 @@ from .const import DOMAIN, SIGNAL_UPDATE
 from .core import Flowprint
 from .engine.fixtures import KIND_NAMES
 
-ROOM_FOR_AREA = 0.6  # a fixture's device is suggested for a room holding this share of its uses
-
 
 def find_device(devices, identifier: tuple[str, str], entry_id: str):
     """A device by its identifier (Home Assistant 2026.10 looks devices up per config entry)."""
@@ -29,16 +27,14 @@ def main_device(fp: Flowprint) -> DeviceInfo:
 
 
 def fixture_device(fp: Flowprint, fid: str) -> DeviceInfo:
+    """A fixture's own device. No suggested area: Flowprint's names already say the room ("Hall Bath Toilet"), and
+    Home Assistant would put the area in front of the entity ids again."""
     fx = fp.book.fixtures[fid]
-    rooms = fp.book.room_shares(fid)
-    info = DeviceInfo(
+    return DeviceInfo(
         identifiers={(DOMAIN, f"{fp.entry.entry_id}_{fid}")}, name=fx.name, manufacturer="Flowprint",
         model=KIND_NAMES.get(fx.kind, "Fixture"), entry_type=DeviceEntryType.SERVICE,
         via_device=(DOMAIN, fp.entry.entry_id),
     )
-    if rooms and rooms[0][1] >= ROOM_FOR_AREA:
-        info["suggested_area"] = rooms[0][0]
-    return info
 
 
 class FlowprintEntity(Entity):

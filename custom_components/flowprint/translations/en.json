@@ -13,16 +13,20 @@
       },
       "rooms": {
         "title": "Where water gets used",
-        "description": "Motion, occupancy and door sensors and lights tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same apart, and names fixtures by their room.\n\nFlowprint has picked the ones in areas that sound like bathrooms, kitchens and laundry rooms. Each sensor's room is its area, so put them in areas first. You can skip this and add them later.",
+        "description": "Motion and occupancy sensors, lights and bathroom exhaust fans tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same apart, and names fixtures by their room. A fan is the strongest sign: it counts even when it's switched on a few minutes into a shower.\n\nFlowprint has picked the ones in areas that sound like bathrooms, kitchens and laundry rooms. Each sensor's room is its area, so put them in areas first. You can skip this and add them later.",
         "data": {
           "rooms": "Room sensors"
         }
       },
       "appliances": {
-        "title": "Machines that use water",
-        "description": "A washer, dishwasher or ice maker fills on its own. A sensor that says it's running (a running sensor, or the power it draws) lets Flowprint recognize its fills, and keeps them from looking like a leak at night. You can skip this.",
+        "title": "Machines and hot water",
+        "description": "A washer, dishwasher or ice maker fills on its own. A sensor that says it's running (a running sensor, or the power it draws) lets Flowprint recognize its fills, and keeps them from looking like a leak at night.\n\nA tank water heater's temperature tells hot water from cold: a shower is hot, a toilet cold. Pick its lower tank if it has one.\n\n{found}",
         "data": {
-          "appliances": "Appliance sensors"
+          "appliances": "Appliance sensors",
+          "water_heater": "Water heater temperature"
+        },
+        "data_description": {
+          "water_heater": "Optional. The tank's temperature (the lower tank, if your heater reports two)."
         }
       },
       "appliance": {
@@ -73,26 +77,28 @@
         }
       },
       "review": {
-        "title": "{position}: {name}",
-        "description": "About {uses} uses a day, typically {flow} for {took}, {each} each: {share} of your water.\n\nRooms: {rooms}.\n\n{suggestion}\n\nKeep it and give it a name, and Flowprint adds it as a device with its uses and water today. Not a fixture puts its uses out of the way. Skip leaves it for later.",
+        "title": "Review fixtures",
+        "description": "Flowprint is sure about {count} of the fixtures it found:\n\n{sure}\n\nAccept them all, and then look at the other {others} one by one, or go through every one yourself.",
         "data": {
-          "choice": "This is",
-          "name": "Name",
-          "kind": "Kind"
+          "choice": "Next"
         }
       },
       "rooms": {
         "title": "Where water gets used",
-        "description": "Motion, occupancy and door sensors and lights tell Flowprint which room was busy when water ran. Each sensor's room is its area.",
+        "description": "Motion and occupancy sensors, lights and bathroom exhaust fans tell Flowprint which room was busy when water ran. Each sensor's room is its area.",
         "data": {
           "rooms": "Room sensors"
         }
       },
       "appliances": {
-        "title": "Machines that use water",
-        "description": "Sensors that say a washer, dishwasher or other machine is running: a running sensor, or the power it draws.",
+        "title": "Machines and hot water",
+        "description": "Sensors that say a washer, dishwasher or other machine is running, and the water heater's tank temperature.\n\nFlowprint scanned your power sensors against your water:\n{found}",
         "data": {
-          "appliances": "Appliance sensors"
+          "appliances": "Appliance sensors",
+          "water_heater": "Water heater temperature"
+        },
+        "data_description": {
+          "water_heater": "Optional. The tank's temperature (the lower tank, if your heater reports two)."
         }
       },
       "appliance": {
@@ -120,11 +126,20 @@
           "valve": "Optional. A valve or switch on your main water line.",
           "close_valve": "Only when water hasn't stopped for twice the time above."
         }
+      },
+      "review_one": {
+        "title": "{position}: {name}",
+        "description": "{accepted}About {uses} uses a day, typically {flow} for {took}, {each} each: {share} of your water.\n\n**Recommended: {recommendation}** ({confidence} confidence), because {reasons}.\n\nAccept it, keep it under your own name and kind, say it's not a fixture, or skip it for now.",
+        "data": {
+          "choice": "Do",
+          "name": "Name",
+          "kind": "Kind"
+        }
       }
     },
     "error": {
       "name_taken": "Another fixture already has that name.",
-      "cant_split": "Its uses don't come from two rooms often enough to split."
+      "cant_do": "That can't be done with this fixture any more; skip it."
     },
     "abort": {
       "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later."
@@ -133,10 +148,10 @@
   "selector": {
     "review_choice": {
       "options": {
-        "keep": "A fixture: keep it",
-        "split_rooms": "One per room: split it by room",
+        "accept": "Accept the recommendation",
+        "keep_as": "Keep it, with the name and kind below",
         "not_fixture": "Not a fixture",
-        "skip": "Not sure: skip it"
+        "skip": "Skip it for now"
       }
     },
     "kind": {
@@ -149,6 +164,12 @@
         "irrigation": "Irrigation",
         "small": "Small use (ice maker, dispenser)",
         "other": "Other"
+      }
+    },
+    "review_start": {
+      "options": {
+        "accept_all": "Accept the sure ones, then go through the rest",
+        "one_by_one": "Go through every one myself"
       }
     }
   },
@@ -317,6 +338,20 @@
           "description": "How many of each fixture's recent uses to include."
         }
       }
+    },
+    "accept_recommendation": {
+      "name": "Accept a recommendation",
+      "description": "Does what Flowprint recommends for a fixture: keep it, split it by room, add it to a fixture, or call it an appliance.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        }
+      }
+    },
+    "accept_sure": {
+      "name": "Accept the sure recommendations",
+      "description": "Does every high-confidence recommendation at once."
     }
   }
 }

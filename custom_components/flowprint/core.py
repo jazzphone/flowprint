@@ -11,13 +11,14 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfVolumeFlowRate
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature, UnitOfVolumeFlowRate
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_state_report_event,
     async_track_time_change,
@@ -38,6 +39,7 @@ from .const import (
     CONF_QUIET_TO,
     CONF_ROOMS,
     CONF_VALVE,
+    CONF_WATER_HEATER,
     DEFAULT_CONTINUOUS_MINUTES,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_QUIET_FROM,
@@ -66,7 +68,9 @@ from .engine import (
     Run,
     Splitter,
     Timeline,
+    WaterHeaterHint,
 )
+from .engine.hints import FAN_AFTER_S, HOT_LAG_S
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,19 +105,32 @@ def room_of(hass: HomeAssistant, entity_id: str) -> str | None:
     return area.name if area else None
 
 
+def is_fan(entity_id: str) -> bool:
+    """An exhaust fan: a fan entity, or a switch named a fan."""
+    domain, object_id = entity_id.split(".", 1)
+    return domain == "fan" or (domain == "switch" and "fan" in object_id.split("_"))
+
+
 def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
     rooms = []
     for eid in options.get(CONF_ROOMS, []):
         room = room_of(hass, eid)
-        if room:
-            rooms.append(RoomHint(eid, room))
-        else:
+        if not room:
             _LOGGER.info("%s is in no area, so it can't say which room water is used in", eid)
+        elif is_fan(eid):
+            rooms.append(RoomHint(eid, room, FAN_AFTER_S, True))
+        else:
+            rooms.append(RoomHint(eid, room))
     appliances = [
         ApplianceHint(a["entity_id"], a.get("name") or a["entity_id"], a.get("on_above"), a.get("within_s", 0.0))
         for a in options.get(CONF_APPLIANCES, [])
     ]
-    return Hints(rooms=rooms, appliances=appliances)
+    heater = None
+    if eid := options.get(CONF_WATER_HEATER):
+        st = hass.states.get(eid)
+        unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
+        heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
+    return Hints(rooms=rooms, appliances=appliances, water_heater=heater)
 
 
 class Flowprint:
@@ -139,8 +156,10 @@ class Flowprint:
         self.timelines: dict[str, Timeline] = {}
         self.last_use: Record | None = None
         self.history_done = False
+        self._hints_read: dict | None = None
         self.history_status = "waiting"
         self._unsubs: list[CALLBACK_TYPE] = []
+        self._hot_pending: dict[str, CALLBACK_TYPE] = {}
         self._valve_closed_for: float | None = None
         self.listeners: list[Callable[[], None]] = []
 
@@ -153,6 +172,7 @@ class Flowprint:
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
         self.history_status = "done" if self.history_done else "waiting"
+        self._hints_read = data.get("hints")  # the hints the uses' contexts were last read with
         now = dt_util.utcnow().timestamp()
         for eid in self.hints.entity_ids:
             line = self.timelines.setdefault(eid, Timeline())
@@ -168,19 +188,24 @@ class Flowprint:
         ]
         if self.hints.entity_ids:
             self._unsubs.append(async_track_state_change_event(self.hass, self.hints.entity_ids, self._on_hint))
+        if self.history_done and self._hints_read != self.hints.to_dict() and self.book.records:
+            self.entry.async_create_background_task(self.hass, self._reread_hints(now), "flowprint hints")
+        elif self.history_done:
+            self._hints_read = self.hints.to_dict()
         if not self.history_done:
             self.entry.async_create_background_task(self.hass, self._read_history(now), "flowprint history")
 
     async def async_stop(self) -> None:
-        for unsub in self._unsubs:
+        for unsub in [*self._unsubs, *self._hot_pending.values()]:
             unsub()
         self._unsubs.clear()
+        self._hot_pending.clear()
         if (run := self.splitter.finish(dt_util.utcnow().timestamp())) is not None:
             self._take_run(run)
         await self.store.async_save(self._data())
 
     def _data(self) -> dict[str, Any]:
-        return {"book": self.book.to_dict(), "history_done": self.history_done}
+        return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read}
 
     def save(self) -> None:
         self.store.async_delay_save(self._data, SAVE_DELAY_S)
@@ -240,6 +265,8 @@ class Flowprint:
         for use in run.uses:
             rec = self.book.add(use, self.hints.context(use.start, self.timelines))
             self.last_use = rec
+            if self.hints.water_heater is not None:
+                self._hot_pending[rec.id] = async_call_later(self.hass, HOT_LAG_S + 5, self._hot_later(rec))
             began += self.leaks.use(rec, away=self._away())
             fx = self.book.fixtures.get(rec.fixture) if rec.fixture else None
             self.hass.bus.async_fire(EVENT_USE, {
@@ -251,6 +278,17 @@ class Flowprint:
         self._announce(began)
         self.save()
         self.changed()
+
+    def _hot_later(self, rec: Record):
+        """Once the tank has had time to show it: how hot the use was."""
+
+        @callback
+        def done(_now: dt.datetime) -> None:
+            self._hot_pending.pop(rec.id, None)
+            rec.context.update(self.hints.hot_water(rec.start, rec.end, rec.volume, self.timelines))
+            self.save()
+
+        return done
 
     @callback
     def _tick(self, now: dt.datetime) -> None:
@@ -331,9 +369,83 @@ class Flowprint:
                 continue
             if (run := splitter.feed(Reading(st.last_changed.timestamp(), to_lpm(st)))) is not None:
                 for use in run.uses:
-                    self.book.add(use, self.hints.context(use.start, lines))
+                    ctx = self.hints.context(use.start, lines)
+                    ctx.update(self.hints.hot_water(use.start, use.end, use.volume, lines))
+                    self.book.add(use, ctx)
                     n += 1
         self.book.prune(until)
         self.history_done, self.history_status = True, "done"
+        self._hints_read = self.hints.to_dict()
         _LOGGER.info("Flowprint read %d days of history: %d uses", days, n)
         self.regroup()
+
+    async def _reread_hints(self, until: float) -> None:
+        """The room and appliance sensors or the water heater changed: read their history again for the uses kept,
+        so what they say counts now, not only for uses to come."""
+        if "recorder" not in self.hass.config.components:
+            return
+        from homeassistant.components.recorder import get_instance, history
+
+        records = [r for r in self.book.records if r.start < until]
+        if not records:
+            return
+        self.history_status = "rereading"
+        self.changed()
+        start = dt_util.utc_from_timestamp(min(r.start for r in records) - 3600)
+        end = dt_util.utc_from_timestamp(until)
+        try:
+            states = await get_instance(self.hass).async_add_executor_job(
+                lambda: history.get_significant_states(
+                    self.hass, start, end, self.hints.entity_ids, significant_changes_only=False,
+                    include_start_time_state=True,
+                )
+            )
+        except Exception:  # the old uses keep what they had
+            _LOGGER.exception("Couldn't read the hint sensors' history; older uses keep what they had")
+            self.history_status = "done"
+            return
+        lines: dict[str, Timeline] = {}
+        for eid in self.hints.entity_ids:
+            line = lines.setdefault(eid, Timeline())
+            for st in states.get(eid, []):
+                if isinstance(st, State):
+                    line.add(st.last_changed.timestamp(), st.state)
+        for rec in records:
+            ctx = self.hints.context(rec.start, lines)
+            ctx.update(self.hints.hot_water(rec.start, rec.end, rec.volume, lines))
+            rec.context = ctx
+        self._hints_read = self.hints.to_dict()
+        self.history_status = "done"
+        _LOGGER.info("Flowprint read its hint sensors again for %d uses", len(records))
+        self.regroup()
+
+
+async def power_peaks(hass: HomeAssistant, days: float) -> dict[str, list[tuple[float, float]]]:
+    """Every power sensor's peak (W) in each 5-minute stretch of the last days, from the recorder's statistics."""
+    if "recorder" not in hass.config.components:
+        return {}
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.statistics import statistics_during_period
+    from homeassistant.const import UnitOfPower
+
+    ids = {
+        st.entity_id for st in hass.states.async_all("sensor")
+        if st.attributes.get("device_class") == "power" and st.attributes.get("state_class") == "measurement"
+    }
+    if not ids:
+        return {}
+    end = dt_util.utcnow()
+    start = end - dt.timedelta(days=days)
+    stats = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, start, end, ids, "5minute", {"power": UnitOfPower.WATT}, {"max"}
+    )
+    out: dict[str, list[tuple[float, float]]] = {}
+    for eid, rows in stats.items():
+        series = []
+        for row in rows:
+            start_ts, peak = row.get("start"), row.get("max")
+            if start_ts is None or peak is None:
+                continue
+            series.append((start_ts.timestamp() if isinstance(start_ts, dt.datetime) else float(start_ts), float(peak)))
+        out[eid] = series
+    return out
