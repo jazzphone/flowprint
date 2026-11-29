@@ -27,10 +27,11 @@ import statistics
 from dataclasses import dataclass, field
 
 from .fixtures import KIND_NAMES, MIN_ROOM_USES, ROOM_SPLIT_SHARE, Book, Fixture, FixtureError, Record, _shares
-from .hints import COLD_BELOW, FANS, HOT, HOT_FROM, HOT_RATE, ROOM, ROOMS, Hints
+from .hints import AFTER, COLD_BELOW, FANS, HOT, HOT_FROM, HOT_RATE, ROOM, ROOMS, Hints
 
 KEEP_ROOM = 0.5  # a room holding this share of a fixture's uses names it
 SURE_ROOM = 0.7
+MOVE_USES = 10  # a room's uses in a fixture this many, whatever their share, are worth moving to that room's own
 SPLIT_COVER = 0.75  # a split is sure when its rooms hold this share of the uses between them
 APPLIANCE_SHARE = 0.6
 APPLIANCE_Z = 4.0
@@ -63,7 +64,8 @@ class Recommendation:
         if self.action == "remove":
             return "Remove it"
         if self.action == "move":
-            return f"Move its {self.rooms[0]} uses to {self.names[0]}"
+            new = "" if self.joins and self.joins[0] else "a new "
+            return f"Move its {self.rooms[0]} uses to {new}{self.names[0]}"
         if self.action == "rename":
             return f"Rename it {self.names[0]}"
         if self.action == "appliance":
@@ -93,7 +95,7 @@ def appliance_of(book: Book, members: list[Record]) -> tuple[str | None, float, 
     """The appliance whose running sensor most follows a fixture's uses: its key, the share and the z-score."""
     best: tuple[str | None, float, float] = (None, 0.0, 0.0)
     n = len(members)
-    keys = {k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE)}
+    keys = {k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE, AFTER)}
     for key in sorted(keys):
         on = sum(1 for r in members if r.context.get(key) == "on") / n
         seen = [r for r in book.records if key in r.context]
@@ -200,7 +202,7 @@ def apply(book: Book, rec: Recommendation, name: str | None = None, kind: str | 
         book.remove(fid)
         return []
     if rec.action == "move":
-        return [book.move_room(fid, rec.rooms[0], rec.joins[0])]
+        return [book.move_room(fid, rec.rooms[0], rec.joins[0], name=rec.names[0])]
     if rec.action == "rename":
         fx = book.rename(fid, name or rec.names[0])
         book.set_kind(fid, kind)
@@ -298,12 +300,21 @@ def recheck(book: Book, fid: str, hints: Hints | None = None) -> Recommendation 
     own = next((room for room, _ in rooms if fx.name.casefold().startswith(room.casefold())), None)
     if own is None:
         return None
-    for room, (count, share) in rooms:  # another room's uses, with that room's own fixture of this kind kept
-        other = kept.get(f"{room} {base}".casefold())
-        if room == own or other is None or other.kind != fx.kind:
+    wet = {f.name.casefold() for f in book.fixtures.values() if f.confirmed and not f.ignored}
+    for room, (count, share) in rooms:  # another room's uses: to that room's own fixture of this kind, or a new one
+        if room == own or count < MIN_ROOM_USES:
             continue
-        if share >= ROOM_SPLIT_SHARE and count >= MIN_ROOM_USES:
+        after = sum(1 for r in members if credited.get(r.id) == room and r.context.get(AFTER) == room)
+        name = f"{room} {base}"
+        other = kept.get(name.casefold())
+        if other is not None and other.kind == fx.kind and (share >= ROOM_SPLIT_SHARE or count >= MOVE_USES):
             reasons = [f"{count} of its uses ({share:.0%}) are in {room}, which has its own {base.lower()}"]
-            level = _level(base_score + (1 if share >= 0.3 else 0))
+            if after:
+                reasons.append(f"{after} of them start right after a {room} flush")
+            level = _level(base_score + (1 if share >= 0.3 or after >= MIN_ROOM_USES else 0))
             return Recommendation(fid, "move", [other.name], fx.kind, level, reasons, rooms=[room], joins=[other.id])
+        if other is None and after >= MIN_ROOM_USES and any(n.startswith(room.casefold() + " ") for n in wet):
+            reasons = [f"{after} of its uses start right after a {room} flush, and {room} has no {base.lower()} kept"]
+            return Recommendation(fid, "move", [book._free_name_like(name, fid)], fx.kind, _level(base_score),
+                                  reasons, rooms=[room], joins=[None])
     return None

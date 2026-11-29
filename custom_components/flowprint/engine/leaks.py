@@ -176,8 +176,8 @@ class LeakWatch:
 
     @staticmethod
     def _unattended(rec: Record) -> bool:
-        """No room active and no appliance running when it started."""
-        return not rec.context.get(ROOMS) and not any(
+        """No room active, no flush just before and no appliance running when it started."""
+        return not rec.context.get(ROOMS) and not rec.context.get("after") and not any(
             v == "on" for k, v in rec.context.items() if k not in ("room", ROOMS)
         )
 

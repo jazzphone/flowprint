@@ -127,7 +127,8 @@ A recommendation is one of four things:
 **Fixtures you've kept are checked again** as Flowprint learns more: Configure → **Check kept fixtures**. It may
 recommend removing one with no uses left, adding one to an appliance once a circuit shows it's the washer's, renaming
 one still named for its shape ("Faucet 2") for its room, or moving another room's uses out of a fixture (kitchen uses
-that landed in a bathroom faucet that runs the same way). It never merges a fixture you named for a room into another
+that landed in a bathroom faucet that runs the same way). Hands washed right after a flush count for that toilet's
+bathroom, surer than any motion sensor, so a bathroom whose toilet you kept can get its own faucet from them. It never merges a fixture you named for a room into another
 room's. `flowprint.remove_fixture` removes one you kept by mistake.
 
 Its confidence adds up the evidence: how many uses it has, how clearly one room (or its exhaust fan) goes with it, how

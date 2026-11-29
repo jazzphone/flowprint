@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 ROOM = "room"
 ROOMS = "rooms"
 FANS = "fans"  # the rooms whose exhaust fan ran around the start, comma-separated
+AFTER = "after"  # the room of a kept toilet flushed just before (or while) this use started: hands washed after
 HOT = "hot"  # "hot", "warm" or "cold"
 HOT_RATE = "hot_rate"  # the tank's drop, °C per liter, as text
 # The tank's drop is read from the use's start to this long after its end (s): the tank's sensor reports slowly.

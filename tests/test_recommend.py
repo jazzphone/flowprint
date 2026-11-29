@@ -25,6 +25,8 @@ def uses(n, gpm, secs, seed, at=0.0):
 
 def ctx(room=None, hot=None, fan=None, **more):
     c = dict(more)
+    if room is None and hot is None and fan is None:
+        return c
     if room:
         c["room"] = c["rooms"] = room
     if hot is not None:
@@ -303,3 +305,53 @@ def test_a_room_named_fixture_moves_another_rooms_uses_but_is_never_merged_into_
     apply(book, rec)
     assert slow.id in book.fixtures and len(book.uses_of(quick.id)) == before + 20
     assert all(r.context["room"] == "Primary Bath" for r in book.uses_of(slow.id))
+
+
+# --- hands washed after a flush --------------------------------------------------------------------------------------
+
+
+def flushes_then_washes(book, room_seen, n=8, at=8 * 10**6):
+    """n flushes in the Hall Bath's kept toilet, each followed a minute later by a sink use the kitchen's motion saw."""
+    out = []
+    for i, (flush, wash) in enumerate(zip(uses(n, 3.0, 32, 20, at=at), uses(n, 0.6, 30, 21, at=at + 90),
+                                          strict=True)):
+        book.add(flush, ctx("Hall Bath", hot=0.01))
+        out.append(book.add(wash, ctx(room_seen, hot=0.08)))
+    return out
+
+
+def test_a_sink_use_right_after_a_flush_is_credited_to_that_bathroom():
+    book = house()
+    toilet = by_kind(book, "toilet")
+    hall = book.split_by_room(toilet.id)[0]
+    assert hall.name == "Hall Bath Toilet"
+    washes = flushes_then_washes(book, "Kitchen")
+    book.regroup()
+    assert all(r.context.get("after") == "Hall Bath" for r in washes)
+    fx = book.fixtures[washes[0].fixture]
+    assert book.credited_rooms([washes[0]]) == {washes[0].id: "Hall Bath"}
+    assert fx.kind == "faucet"
+
+
+def test_a_bathroom_with_a_toilet_but_no_faucet_kept_gets_a_new_one_from_the_hand_washing():
+    from flowprint_engine import recheck
+
+    book = house()
+    hall = book.split_by_room(by_kind(book, "toilet").id)[0]
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    flushes_then_washes(book, "Kitchen")
+    book.regroup()
+    rec = recheck(book, faucet.id)
+    assert rec is not None and rec.text == "Move its Hall Bath uses to a new Hall Bath Faucet"
+    (new,) = apply(book, rec)
+    assert new.name == "Hall Bath Faucet" and new.confirmed and new.kind == "faucet"
+    assert len(book.uses_of(new.id)) == 8 and hall.id in book.fixtures
+
+
+def test_a_flush_just_before_means_someone_was_there():
+    book = house()
+    book.split_by_room(by_kind(book, "toilet").id)
+    washes = flushes_then_washes(book, None)
+    w = __import__("flowprint_engine").LeakWatch(book)
+    assert not w._unattended(washes[0])

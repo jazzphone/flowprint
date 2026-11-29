@@ -170,6 +170,13 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   at midnight (state class total, last reset the day's start), not totals that only rise: a use regrouped to another
   fixture during the day lowers one, and the Energy dashboard must take that as less water, not as a meter reset.
 
+- **0.2.4, hands washed after a flush.** A use that starts while a kept toilet refills, or within 3 minutes after, is
+  marked with that toilet's room (`after`) and credited to it ahead of the motion sensors. On a real house 103 uses in
+  two weeks were hand-washing right after a flush (76 in the main bathroom); 29 of them had landed in the kitchen
+  faucet, which runs the same way. Re-check moves such uses to the room's own fixture once they're 10 or more (or 12%),
+  and offers a new fixture of that kind for a bathroom with a kept toilet and none of its own once 5 follow its flushes.
+  A use right after a flush isn't unattended (no refills alert).
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

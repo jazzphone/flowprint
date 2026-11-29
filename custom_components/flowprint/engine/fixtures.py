@@ -8,11 +8,12 @@ is confirmed and stays; a merged fixture keeps each part it was made of; a use m
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from .hints import FANS, HOT, HOT_RATE, ROOM, ROOMS, Hints
+from .hints import AFTER, FANS, HOT, HOT_RATE, ROOM, ROOMS, Hints
 from .splitter import Use
 from .units import GPM
 
@@ -33,7 +34,10 @@ MIN_USES = 6  # a crowd this big is a candidate fixture
 SAME_CANDIDATE = 1.0  # units; a regrouped candidate this close to an old one is the old one, name and all
 
 # --- hints ----------------------------------------------------------------------------------------------------------
-# A use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
+# A use that starts while a kept toilet refills, or within AFTER_FLUSH_S after, is credited to that toilet's room:
+# hands are washed after a flush, at that bathroom's sink. That's surer than any motion sensor.
+AFTER_FLUSH_S = 180.0
+# Otherwise a use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
 # house's uses (lift of 1 or more), the one most recently active, else the most typical.
 # A fixture's uses come from several rooms when at least two each hold this share (and MIN_ROOM_USES): split by room.
 ROOM_SPLIT_SHARE = 0.12
@@ -192,9 +196,35 @@ class Book:
             context=dict(context or {}),
         )
         fixtures = list(self.fixtures.values())
+        self._mark_after_flush([rec])
         rec.fixture = self._place(rec, fixtures, self._profiles(fixtures))
         self.records.append(rec)
         return rec
+
+    def _toilet_rooms(self) -> dict[str, str]:
+        """Each kept toilet's room, from its name ("Hall Bath Toilet": Hall Bath)."""
+        out = {}
+        for f in self.fixtures.values():
+            if f.confirmed and not f.ignored and f.kind == "toilet":
+                base = KIND_NAMES["toilet"]
+                if f.name.endswith(f" {base}"):
+                    out[f.id] = f.name[: -len(base) - 1]
+        return out
+
+    def _mark_after_flush(self, records: list[Record]) -> None:
+        """Mark each use that starts during or just after a kept toilet's flush with that toilet's room."""
+        rooms = self._toilet_rooms()
+        flushes = sorted((r.start, r.end, rooms[r.fixture]) for r in self.records if r.fixture in rooms)
+        ends = [e for _, e, _ in flushes]
+        for rec in records:
+            rec.context.pop(AFTER, None)
+            if rec.fixture in rooms:
+                continue
+            i = bisect.bisect_left(ends, rec.start - AFTER_FLUSH_S)
+            for start, _, room in flushes[i:]:
+                if start >= rec.start:
+                    break
+                rec.context[AFTER] = room
 
     def prune(self, now: float) -> int:
         """Forget uses older than keep_days; a fixture with none left stays (if confirmed) or goes."""
@@ -212,6 +242,7 @@ class Book:
     def regroup(self) -> None:
         """Group the uses again: confirmed fixtures keep theirs, the rest crowd into candidates."""
         kept = [f for f in self.fixtures.values() if f.confirmed or f.ignored]
+        self._mark_after_flush(self.records)
         self._refit(kept)
         profiles = self._profiles(kept)
         pool: list[Record] = []
@@ -385,7 +416,7 @@ class Book:
             out.append(Suggestion("name", f"{share:.0%} of its uses are in {room}: name it {name}?", share=share,
                                   name=name, room=room))
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
-        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE)}):
+        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE, AFTER)}):
             on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
             seen = [r for r in self.records if key in r.context]
             base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
@@ -405,10 +436,18 @@ class Book:
                 r.fixture, r.pinned = None, False
         del self.fixtures[fid]
 
-    def move_room(self, fid: str, room: str, into: str) -> Fixture:
+    def move_room(self, fid: str, room: str, into: str | None, name: str | None = None) -> Fixture:
         """A fixture's uses credited to one room are another kept fixture's (kitchen uses that landed in a bathroom
-        faucet, which runs the same way): they move there, and its shape goes along so they stay."""
-        fx, target = self._get(fid), self._get(into)
+        faucet, which runs the same way): they move there, and its shape goes along so they stay. With no `into`,
+        they make a new kept fixture of the same kind, named `name` (a guest bathroom's faucet)."""
+        fx = self._get(fid)
+        if into is None:
+            target = Fixture(id=self._fixture_id(), name=self._free_name_like(name or f"{room} Fixture"), kind=fx.kind,
+                             parts=[], confirmed=True)
+            self.fixtures[target.id] = target
+            into = target.id
+        else:
+            target = self._get(into)
         members = [r for r in self.records if r.fixture == fid]
         credited = self._credited_rooms(members)
         moved = [r for r in members if credited.get(r.id) == room]
@@ -489,6 +528,9 @@ class Book:
         lift = {room: (mine[room] / len(members)) / (house[room] / len(self.records)) for room in mine}
         out = {}
         for r in members:
+            if r.context.get(AFTER):
+                out[r.id] = r.context[AFTER]
+                continue
             typical = [room for room in _active(r) if lift[room] >= 1.0]
             if not typical:
                 continue
