@@ -232,6 +232,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   when the shower went on, so 0.2.10 waited for a start that never came. The use learned is the biggest that began
   from the rise.
 
+- **0.2.12.** The walk-through's screen moves on: each one-second tick shows the same step again with a fresh task and
+  the new reading, which Home Assistant tells the page about. 0.2.10-0.2.11 sent a "done" back to the same step, which
+  changes no step, so the page was never told and stayed on its first frame (the house, twice). A test now drives the
+  flow only as the page does, when Home Assistant says it changed.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

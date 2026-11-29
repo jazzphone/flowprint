@@ -491,18 +491,15 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
         return f"{lpm / GPM:.1f} gal/min" if gal else f"{lpm:.1f} L/min"
 
-    def _tick(self, step: str, action: str, placeholders: dict[str, str]) -> ConfigFlowResult | None:
-        """A progress screen that shows itself again each second (the countdown and the meter's reading move on),
-        until its step says it's done."""
-        if getattr(self.config_entry, "runtime_data", None) is None:  # Flowprint went away under it (a reload)
-            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
-        if self._task is None:
-            self._task = self.hass.async_create_task(asyncio.sleep(1))
-        if not self._task.done():
-            return self.async_show_progress(step_id=step, progress_action=action, progress_task=self._task,
-                                            description_placeholders={**placeholders, "reading": self._reading()})
-        self._task = None
-        return None
+    def _tick(self, step: str, action: str, placeholders: dict[str, str]) -> ConfigFlowResult:
+        """A progress screen that shows itself again each second, the countdown and the meter's reading moved on. Its
+        one-second task ends; Home Assistant calls the step again; it shows itself again with a new task and the new
+        words, and Home Assistant tells the page they changed. (Not a "done" back to the same step: that changes no
+        step, so the page is never told, and it stays on its first frame -- the house, 2026-11-29.)"""
+        if self._task is None or self._task.done():  # (a background task: nothing waits for the ticks to stop)
+            self._task = self.hass.async_create_background_task(asyncio.sleep(1), "flowprint teach tick")
+        return self.async_show_progress(step_id=step, progress_action=action, progress_task=self._task,
+                                        description_placeholders={**placeholders, "reading": self._reading()})
 
     async def async_step_teach_on(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Turn it on now: Flowprint waits up to 2 minutes for the water."""
@@ -517,9 +514,8 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         if fp.teaching is None or dt_util.utcnow().timestamp() > fp.teaching["until"]:  # the 2 minutes ran out
             self._task = None
             return self.async_show_progress_done(next_step_id="teach_done")
-        shown = self._tick("teach_on", "teach_on",
-                           {"what": self._tw["what"], "how": TEACH_HOW.get(self._tw["kind"], TEACH_HOW["faucet"])})
-        return shown or self.async_show_progress_done(next_step_id="teach_on")
+        return self._tick("teach_on", "teach_on",
+                          {"what": self._tw["what"], "how": TEACH_HOW.get(self._tw["kind"], TEACH_HOW["faucet"])})
 
     async def async_step_teach_hold(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Keep it running: a countdown, a second at a time, with the meter's reading."""
@@ -527,13 +523,11 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
         fp = self._fp()
         left = self._tw["hold"] - (dt_util.utcnow().timestamp() - self._tw["start"])
-        if self._task is None and (left <= 0 or fp.teaching is None or not fp.splitter.running):
+        if left <= 0 or fp.teaching is None or not fp.splitter.running:
+            self._task = None
             return self.async_show_progress_done(next_step_id="teach_off")
-        shown = self._tick("teach_hold", "teach_hold", {"what": self._tw["what"], "seconds": str(max(1, math.ceil(left)))})
-        if shown is not None:
-            self.async_update_progress(min(1.0, max(0.0, 1 - left / self._tw["hold"])))
-            return shown
-        return self.async_show_progress_done(next_step_id="teach_hold")
+        self.async_update_progress(min(1.0, max(0.0, 1 - left / self._tw["hold"])))
+        return self._tick("teach_hold", "teach_hold", {"what": self._tw["what"], "seconds": str(max(1, math.ceil(left)))})
 
     async def async_step_teach_off(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Turn it off now (or, a toilet: let it refill): Flowprint learns the use when the water stops."""
@@ -544,8 +538,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         if fp.teaching is None or dt_util.utcnow().timestamp() - self._tw["off_since"] > TEACH_OFF_WAIT_S:
             self._task = None
             return self.async_show_progress_done(next_step_id="teach_done")
-        shown = self._tick("teach_off", "teach_flush" if self._tw["kind"] == "toilet" else "teach_off", {"what": self._tw["what"]})
-        return shown or self.async_show_progress_done(next_step_id="teach_off")
+        return self._tick("teach_off", "teach_flush" if self._tw["kind"] == "toilet" else "teach_off", {"what": self._tw["what"]})
 
     async def async_step_teach_done(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """What it learned (its flow and how long it ran), and was that you: keep it, or forget it (someone else's

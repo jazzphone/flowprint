@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import random
 
@@ -687,3 +688,44 @@ async def test_a_lesson_starts_when_the_flow_rises_over_the_tail_of_someone_else
     (ev,) = taught
     assert ev.data["uses"] == 1 and ev.data["fixture"] == "Hall Shower"
     assert ev.data["flow_lpm"] > 1.5 * 3.785 * 0.9  # the shower's flow, not the sink's tail
+
+
+async def test_the_walk_through_moves_on_by_itself_as_the_page_sees_it(hass: HomeAssistant, hass_storage, freezer) -> None:
+    """The page refreshes only when Home Assistant says the flow changed (data_entry_flow_progressed): no manual
+    configure here except in answer to that event, as the page does. 0.2.10 stayed on its first frame (the house)."""
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [], "history_days": 0, "inventory": {"Hall": {"toilet": 1, "faucet": 1}}})
+    flows = hass.config_entries.options
+    told = async_capture_events(hass, "data_entry_flow_progressed")
+    r = await flows.async_init(entry.entry_id)
+    flow = r["flow_id"]
+    await flows.async_configure(flow, {"next_step_id": "teach"})
+    await flows.async_configure(flow, {"fixture": "new|Hall|faucet"})
+    frames, answered = [], 0
+
+    async def page() -> None:  # what the page does when told: fetch the flow again
+        nonlocal answered
+        while answered < len(told):
+            answered += 1
+            if flows.async_get(flow) is not None:
+                await flows.async_configure(flow)
+        cur = flows._progress[flow].cur_step if flow in flows._progress else None
+        if cur is not None:
+            frames.append((cur["step_id"], dict(cur.get("description_placeholders") or {})))
+
+    for value in [0.0, 0.0, 0.3, 0.6] + [0.6] * 6 + [0.3, 0.05, 0.0, 0.0]:
+        set_flow(hass, value)
+        for _ in range(4):  # four seconds, a tick at a time: each one-second task ends, and the screen moves on
+            freezer.tick(dt.timedelta(seconds=1))
+            async_fire_time_changed(hass)
+            await asyncio.sleep(0)
+            await hass.async_block_till_done()
+            await page()
+        if flow not in flows._progress or flows._progress[flow].cur_step["step_id"] == "teach_done":
+            break
+    steps = [s for s, _ in frames]
+    readings = {p.get("reading") for s, p in frames if s in ("teach_on", "teach_hold")}
+    assert "teach_hold" in steps and "teach_off" in steps and steps[-1] == "teach_done", steps
+    assert "0.6 gal/min" in readings and "0.0 gal/min" in readings, readings  # the reading moved on screen
+    counts = [p["seconds"] for s, p in frames if s == "teach_hold"]
+    assert len(set(counts)) > 1, counts  # and the countdown did
