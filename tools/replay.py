@@ -5,6 +5,7 @@ The export is the REST API's history (GET /api/history/period/<start>?filter_ent
 
   python tools/replay.py local/flow.json                     # a summary of every use
   python tools/replay.py local/flow.json --uses --day 2026-11-28  # each use of one day
+  python tools/replay.py local/flow.json --fixtures --save local/book.json  # the fixtures it groups
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine_path  # noqa: F401
-from flowprint_engine import GPM, Reading, Splitter
+from flowprint_engine import GPM, Book, Reading, Splitter
 
 TO_LPM = {"gal/min": GPM, "L/min": 1.0, "m³/h": 1000 / 60}
 
@@ -45,6 +46,8 @@ def main() -> int:
     ap.add_argument("--tz", default="America/New_York")
     ap.add_argument("--day", help="only this day (YYYY-MM-DD, in --tz)")
     ap.add_argument("--uses", action="store_true", help="print each use")
+    ap.add_argument("--fixtures", action="store_true", help="group the uses into fixtures and print them")
+    ap.add_argument("--save", type=Path, help="with --fixtures: write the book (fixtures and uses) here as JSON")
     a = ap.parse_args()
     tz = ZoneInfo(a.tz)
 
@@ -63,6 +66,9 @@ def main() -> int:
     print(f"{len(runs)} runs, {len(uses)} uses over {days} days; {metered:.1f} gal metered, {found:.1f} gal in uses")
     print(f"overlapped {sum(u.overlapped for u in uses)}, adjusted {sum(u.adjusted for u in uses)}, "
           f"small {sum(u.small for u in uses)}, lost runs {sum(r.lost for r in runs)}")
+
+    if a.fixtures:
+        return print_fixtures(uses, days, a.save)
 
     if a.uses:
         print(f"\n{'start':>8} {'secs':>5} {'gal/min':>7} {'peak':>5} {'gal':>6}  notes")
@@ -87,6 +93,35 @@ def main() -> int:
         label = f"{lo:g}-{b:g}" if b < 99 else f"{lo:g}+"
         print(f"{label:>10} " + " ".join(f"{grid[i, j] or '':>6}" for j in range(len(secs))))
         lo = b
+    return 0
+
+
+def print_fixtures(uses, days: int, save: Path | None) -> int:
+    book = Book()
+    for u in sorted(uses, key=lambda u: u.start):
+        book.add(u)
+    book.regroup()
+    if save:
+        save.write_text(json.dumps(book.to_dict()))
+    total = sum(r.volume for r in book.records) or 1.0
+
+    def med(v):
+        v = sorted(v)
+        return v[len(v) // 2] if v else 0.0
+
+    rows = []
+    for f in book.fixtures.values():
+        rs = book.uses_of(f.id)
+        rows.append((sum(r.volume for r in rs), f, rs))
+    rows.sort(key=lambda row: -row[0])
+    print(f"\n{'fixture':<14} {'uses':>5} {'a day':>6} {'gal/min':>7} {'secs':>6} {'gal':>6} {'all gal':>8} {'share':>6}")
+    for vol, f, rs in rows:
+        print(f"{f.name:<14} {len(rs):5} {len(rs) / days:6.1f} {med(r.flow for r in rs) / GPM:7.2f} "
+              f"{med(r.duration for r in rs):6.0f} {med(r.volume for r in rs) / GPM:6.2f} {vol / GPM:8.1f} "
+              f"{vol / total:6.1%}")
+    left = book.unsorted()
+    print(f"{'(unsorted)':<14} {len(left):5} {len(left) / days:6.1f} {'':>7} {'':>6} {'':>6} "
+          f"{sum(r.volume for r in left) / GPM:8.1f} {sum(r.volume for r in left) / total:6.1%}")
     return 0
 
 

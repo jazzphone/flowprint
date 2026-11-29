@@ -7,8 +7,8 @@ Every fixture leaves a flow fingerprint. A toilet refills at about 3 gal/min for
 ice maker sips on a schedule. Flowprint watches a whole-house flow-rate sensor, splits the flow into separate uses
 (including ones that overlap), groups the uses that look alike into fixtures you name, and watches for leaks.
 
-> **Status: building.** Nothing to install yet. The engine that splits flow into uses works (see
-> [the plan](docs/PLAN.md)); fixtures, leaks and the Home Assistant side come next.
+> **Status: building.** Nothing to install yet. The engine splits flow into uses and groups them into fixtures (see
+> [the plan](docs/PLAN.md)); hints, leaks and the Home Assistant side come next.
 
 ## What it will do
 
@@ -33,7 +33,7 @@ ice maker sips on a schedule. Flowprint watches a whole-house flow-rate sensor, 
 - Optionally closes a shut-off valve when a leak is certain.
 
 ### In Home Assistant
-- For each fixture: uses and gallons today, last used, and running now.
+- For each fixture you keep: uses and gallons today, last used, and running now.
 - An event for every use, for automations.
 - Binary sensors for each kind of leak.
 - Services to rename, confirm, merge, split and relabel, so any frontend can offer the review.

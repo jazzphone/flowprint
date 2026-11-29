@@ -37,10 +37,22 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
      as the meter drew it.
    - **Volume.** Each second's water is shared among the uses open then, in proportion to their flows. The uses' liters
      add up to the meter's for the run (a test keeps it so).
-2. **Fixtures.** Each use gets a fingerprint (flow, duration, volume, how it starts and ends, time of day). Similar
-   fingerprints group into candidate fixtures, and a new use joins the nearest fixture or starts a candidate. Named
-   fixtures, merges, splits and relabels are kept and the grouping learns from them. Optional hint sensors (an
-   appliance's state, a room's motion or lights) are part of the fingerprint, to tell look-alikes apart.
+2. **Fixtures** (`engine/fixtures.py`, the book).
+   - **Fingerprint.** A use's flow and duration on log scales: one unit is about 10% of flow or 25% of duration, so a
+     step means the same for a faucet as for a shower.
+   - **Candidates.** Uses that crowd together (mean shift over cells, six or more) are a candidate fixture, with a
+     starting kind and name from its typical flow and duration ("Toilet 1", "Shower 2"). Regrouping keeps a
+     candidate's id and name when it comes back in the same place.
+   - **Joining.** A new use joins the nearest fixture within 2.5 of its spreads, or waits unsorted for the next regroup.
+   - **Corrections.** Naming a fixture keeps it (confirmed); kept fixtures keep their uses through every regroup.
+     Merging keeps each part it was made of, so splitting it later gives them back; splitting one part groups its uses
+     again at half the bandwidth. A use moved by hand is pinned. An ignored fixture keeps its uses out of the way.
+   - **Entities only for kept fixtures.** Two weeks of a real house make about twenty candidates, most of them a
+     sliver of the water. Home Assistant gets entities for the fixtures a person keeps; candidates are for the review,
+     biggest first.
+   - **Next: hints.** Flow and duration can't tell two identical toilets apart, or an appliance's fill from a faucet.
+     Hint sensors (an appliance's running state, a room's motion or lights) are recorded with each use (`context`), and
+     the next part of this step uses them to propose splits and to place a use between look-alikes.
 3. **Leaks.** Continuous flow (never zero for hours), repeated refills (the same small use again and again, a toilet
    flapper), too long (a use well past its fixture's usual), unusual (a large use at night or while everyone is away).
    Each is a binary sensor; an optional valve closes on a certain leak.
@@ -58,6 +70,9 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   splitter found 1,203 uses, and their gallons equal the meter's. Toilet flushes stand out: about 3 gal/min for about
   32 s, around 1.6 gal, with distinct flows that may be different toilets. Busy sink sessions still split
   into a few overlapping uses; the fixture step decides how much that matters.
+- **2026-11-29, step 2's grouping built.** On the same two weeks: about twenty candidates in 1.3 s, 95% of the water
+  in them. Flushes are one tight candidate (flow and duration alone don't separate toilets), showers two, faucets a
+  dozen small ones; the unsorted 5% are one-off long uses.
 
 ## Testing
 
