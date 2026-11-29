@@ -169,9 +169,16 @@
       },
       "teach": {
         "title": "Teach a fixture",
-        "description": "Pick the fixture, then run it, and only it, within 2 minutes: Flowprint learns that use as it. One not found yet becomes a kept fixture. For an appliance, every fill in the next 90 minutes counts.",
+        "description": "Pick the fixture, then Flowprint walks you through it: turn it on, keep it running for a few seconds, turn it off. It learns how fast that fixture runs. One not found yet becomes a kept fixture. For an appliance, every fill in the next 90 minutes counts.",
         "data": {
           "fixture": "Fixture"
+        }
+      },
+      "teach_done": {
+        "title": "What Flowprint learned",
+        "description": "Flowprint saw water run at **{flow}** for **{seconds} s** and learned it as **{what}**.{alone}\n\nWas that you running {what}? If someone else's water ran instead (or first), forget it and teach it again.",
+        "data": {
+          "choice": "That was"
         }
       }
     },
@@ -184,7 +191,16 @@
       "kept_all_good": "Your kept fixtures look right: Flowprint has nothing new to say about them.",
       "teaching": "Flowprint is waiting: turn on **{what}** now, and nothing else. When it stops, Flowprint learns it (Running now shows it, and its Teach result is on Running now's last_taught).",
       "teaching_appliance": "Flowprint is learning **{what}**: run it now. Every fill in the next 90 minutes counts as its.",
-      "nothing_to_teach": "There's nothing to teach yet: keep a fixture, or say what's in each room under Rooms and appliances."
+      "nothing_to_teach": "There's nothing to teach yet: keep a fixture, or say what's in each room under Rooms and appliances.",
+      "teach_nothing": "No water ran for **{what}** within 2 minutes, so Flowprint learned nothing. Teach it again when you're ready.",
+      "taught_kept": "**{what}** learned. Uses like it go to {what} from now on.",
+      "teach_forgotten": "Forgotten: that wasn't **{what}**. Teach it again when the house is quiet."
+    },
+    "progress": {
+      "teach_on": "**Turn on {what} now**, {how}, and nothing else.\n\nFlowprint reads **{reading}**: it starts as soon as the water does (it waits up to 2 minutes).",
+      "teach_hold": "**Keep {what} running: {seconds} s.**\n\nFlowprint reads **{reading}**.",
+      "teach_off": "**Turn {what} off now.**\n\nFlowprint reads **{reading}**: it learns {what} when that reaches 0.",
+      "teach_flush": "**Let {what} refill.**\n\nFlowprint reads **{reading}**: it learns the flush when that reaches 0."
     }
   },
   "selector": {
@@ -219,6 +235,12 @@
         "accept": "Accept the recommendation",
         "leave": "Leave it as it is",
         "remove": "Remove it"
+      }
+    },
+    "teach_result": {
+      "options": {
+        "keep": "Me: keep it",
+        "forget": "Not me: forget it"
       }
     }
   },
@@ -468,6 +490,10 @@
     "stop_teaching": {
       "name": "Stop teaching",
       "description": "Ends the teaching now, keeping what was learned."
+    },
+    "forget_lesson": {
+      "name": "Forget the last lesson",
+      "description": "The last teaching learned someone else's water: a fixture it made goes, and uses it moved go back."
     }
   }
 }

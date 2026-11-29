@@ -124,3 +124,4 @@ teach:
       selector:
         boolean:
 stop_teaching:
+forget_lesson:

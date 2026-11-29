@@ -90,6 +90,9 @@
     },
     "stop_teaching": {
       "service": "mdi:stop-circle-outline"
+    },
+    "forget_lesson": {
+      "service": "mdi:undo"
     }
   }
 }

@@ -221,6 +221,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   fixture** in Configure's menu lists it first, then the kept fixtures; picking one waits for the water as
   `flowprint.teach` does, and changes nothing in the settings.
 
+- **0.2.10, teaching walked through.** Configure → Teach a fixture shows the meter's reading each second: turn it on
+  (the usual way, not full open), a countdown (15 s for a sink, 45 s for a shower or a bath; a toilet: one flush), turn
+  it off, then what it learned and **was that you?** -- *forget it* undoes the lesson (`forget_lesson`). A lesson takes
+  only water that started after it, and learns a fixture's flow with a wide range of lengths (a sink about 5 s to 3
+  min), not the countdown's length. On the house the first lesson took someone else's water that started first.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

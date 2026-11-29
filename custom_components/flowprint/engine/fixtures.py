@@ -484,14 +484,15 @@ class Book:
         if fid is None:
             if not name:
                 raise FixtureError("teach a fixture, or name a new one")
-            fx = Fixture(id=self._fixture_id(), name=self._free_name_like(name), kind=kind or guess_kind(rec.flow, rec.duration),
-                         parts=[Part(rec.point)], confirmed=True)
+            kind = kind or guess_kind(rec.flow, rec.duration)
+            fx = Fixture(id=self._fixture_id(), name=self._free_name_like(name), kind=kind, parts=[_taught_part(rec, kind)],
+                         confirmed=True)
             self.fixtures[fx.id] = fx
         else:
             fx = self._get(fid)
             fx.confirmed = True
             if fx.distance(rec.point) > JOIN:  # a shape it hadn't shown: a part of its own
-                fx.parts.append(Part(rec.point))
+                fx.parts.append(_taught_part(rec, fx.kind))
         rec.fixture, rec.pinned = fx.id, True
         self._refit([fx])
         return fx
@@ -706,6 +707,19 @@ class Book:
         while f"{base} {n}" in names:
             n += 1
         return f"{base} {n}"
+
+
+# A TAUGHT USE says how fast a fixture runs; how long it ran is the person's choice (a countdown). Its part is the use's
+# flow, a usual length for the kind, and a wide spread of lengths (about a sixth to six times it).
+TAUGHT_SECONDS = {"faucet": 30.0, "small": 30.0, "shower": 480.0, "bath": 600.0}
+TAUGHT_LENGTH_SPREAD = 3.0  # units (a sink taught: about 5 s to 3 min)
+
+
+def _taught_part(rec: Record, kind: str) -> Part:
+    flow_x, dur_x = rec.point
+    if kind in TAUGHT_SECONDS:
+        dur_x = math.log(TAUGHT_SECONDS[kind]) / DURATION_UNIT
+    return Part((flow_x, dur_x), (MIN_SPREAD, TAUGHT_LENGTH_SPREAD))
 
 
 def _values(profiles) -> dict[str, set[str]]:

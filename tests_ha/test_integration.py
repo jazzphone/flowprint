@@ -35,7 +35,7 @@ def book_with(kept: bool, n: int = 30, rooms: tuple[str, ...] = ()) -> dict:
     rng = random.Random(1)
     for i in range(n):
         flow = 3.0 * GPM * rng.uniform(0.96, 1.04)
-        start = now - 86400 * 3 + i * 3600 * 2
+        start = now - 86400 * 4 + i * 3600 * 2  # (all before today, whatever the time: the last ~26 h ago)
         dur = 32 * rng.uniform(0.92, 1.08)
         ctx = {"room": rooms[i % len(rooms)], "rooms": rooms[i % len(rooms)], "hot": "cold",
                "hot_rate": "0.0100"} if rooms else {}
@@ -596,8 +596,64 @@ async def test_configure_says_whats_not_found_and_teaches_it(hass: HomeAssistant
     options = [o["value"] for o in result["data_schema"].schema["fixture"].config["options"]]
     assert options == ["new|Hall|faucet", "f1"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"fixture": "new|Hall|faucet"})
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "teaching"
+    assert result["type"] is FlowResultType.SHOW_PROGRESS and result["step_id"] == "teach_on"  # the walk-through begins
     assert result["description_placeholders"]["what"] == "Hall Faucet"
+    hass.config_entries.options.async_abort(result["flow_id"])
     tc = entry.runtime_data.teaching
     assert tc["name"] == "Hall Faucet" and tc["kind"] == "faucet" and tc["once"]
     assert entry.options["inventory"] == {"Hall": {"toilet": 1, "faucet": 1}}  # teaching changed nothing in the settings
+
+
+async def test_teach_walks_through_on_countdown_off_and_can_forget(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [], "history_days": 0, "inventory": {"Hall": {"toilet": 1, "faucet": 1}}})
+    fp = entry.runtime_data
+    flows = hass.config_entries.options
+    r = await flows.async_init(entry.entry_id)
+    flow = r["flow_id"]
+    r = await flows.async_configure(flow, {"next_step_id": "teach"})
+    r = await flows.async_configure(flow, {"fixture": "new|Hall|faucet"})
+    assert r["type"] is FlowResultType.SHOW_PROGRESS and r["step_id"] == "teach_on"
+    assert r["description_placeholders"]["what"] == "Hall Faucet" and "not full open" in r["description_placeholders"]["how"]
+    assert r["description_placeholders"]["reading"] == "0.0 gal/min"  # the meter's reading, so you see it's watching
+    seen, readings = [], []
+    for step in range(40):  # the water as a sink runs it: on, steady, then off once asked
+        cur = flows.async_get(flow)
+        seen.append(cur["step_id"])
+        if cur["step_id"] == "teach_done":
+            break
+        if cur["step_id"] in ("teach_on", "teach_hold"):
+            set_flow(hass, 0.6 if step else 1.4)
+        elif cur["step_id"] == "teach_off":
+            for value in (0.4, 0.2, 0.05, 0.0):
+                set_flow(hass, value)
+                freezer.tick(dt.timedelta(seconds=4))
+                await hass.async_block_till_done()
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+        r = await flows.async_configure(flow)
+        if r.get("step_id") == "teach_hold":
+            readings.append(r["description_placeholders"]["reading"])
+    assert readings and readings[-1] == "0.6 gal/min", readings
+    assert "teach_hold" in seen and "teach_off" in seen and r["step_id"] == "teach_done", seen
+    assert r["description_placeholders"]["what"] == "Hall Faucet" and "gal/min" in r["description_placeholders"]["flow"]
+    fid = fp.last_taught["fixture_id"]
+    assert fp.book.fixtures[fid].confirmed
+    # it was someone else's water: forget it, and the fixture goes
+    r = await flows.async_configure(flow, {"choice": "forget"})
+    assert r["type"] is FlowResultType.ABORT and r["reason"] == "teach_forgotten"
+    assert fid not in fp.book.fixtures and fp.book.not_found() == [{"room": "Hall", "kind": "faucet", "count": 1}]
+
+
+async def test_a_lesson_learns_only_water_that_started_after_it(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    fp = entry.runtime_data
+    set_flow(hass, 0.6)  # someone's water already running
+    freezer.tick(dt.timedelta(seconds=4))
+    await hass.async_block_till_done()
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Hall Sink", "kind": "faucet"}, blocking=True)
+    for value in (0.62, 0.6, 0.0):
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    assert fp.teaching is not None and fp.teaching["uses"] == 0  # still waiting for the person's own water

@@ -206,6 +206,7 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
 | `flowprint.relabel_use` | Moves one use to another fixture, or to none |
 | `flowprint.label_now` | Says which fixture the water running now is (or the use that just ended) |
 | `flowprint.teach` / `flowprint.stop_teaching` | Learns the next use (an appliance's fills) as a fixture, or a new one |
+| `flowprint.forget_lesson` | The last lesson learned someone else's water: undoes it |
 | `flowprint.remove_fixture` | Removes a fixture kept by mistake; its uses count as Other again |
 | `flowprint.regroup` | Regroups now instead of tonight |
 | `flowprint.clear_leaks` | Turns the leak sensors off |
@@ -219,7 +220,12 @@ fixture for it, from its flow so far, how long it has run and the room sensors. 
 in the few minutes after it stops) and that use is labeled: Flowprint keeps it there and learns from it. Its
 attributes say what else it could be (`guess`), the use that just ended (`use_id`), and any teaching.
 
-**Teach a fixture** when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
+**Teach a fixture, walked through** (Configure → Teach a fixture): pick it, and Flowprint shows what its meter reads as
+you go: *turn it on now* (the way you usually do, not full open), *keep it running* (a countdown), *turn it off now*,
+then what it learned, and **was that you?** If someone else's water ran instead, *forget it* undoes the lesson. Only
+water that starts after you pick it counts.
+
+**Teach a fixture** from anywhere else when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
 or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. Flowprint waits 2 minutes for the water to start and learns the use
 that follows as that fixture: a new one is kept straight away. For an appliance, set `appliance: true`: every fill
 in the next 90 minutes (or the minutes you give) is its, until `flowprint.stop_teaching`. `flowprint_taught` fires

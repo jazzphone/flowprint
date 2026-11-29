@@ -503,3 +503,12 @@ def test_what_a_room_has_that_no_kept_fixture_is_yet():
     book = kept_house()  # a kept Hall Bath Toilet and Kitchen Faucet
     book.inventory = {"Hall Bath": {"toilet": 1, "faucet": 1, "shower": 1}, "Kitchen": {"faucet": 1, "appliance": 1}}
     assert book.not_found() == [{"room": "Hall Bath", "kind": "shower", "count": 1}, {"room": "Hall Bath", "kind": "faucet", "count": 1}]
+
+
+def test_a_taught_fixture_learns_its_flow_not_how_long_it_was_run():
+    book = kept_house()
+    rec = book.add(uses(1, 0.45, 15, 70, at=5 * 10**6)[0], ctx("Hall Bath"))  # a 15 s countdown at the sink
+    fx = book.taught(rec.id, name="Hall Bath Sink", kind="faucet")
+    for secs, seed in ((6, 71), (60, 72), (120, 73)):  # quick, long, longer: the same sink
+        nxt = book.add(uses(1, 0.45, secs, seed, at=6 * 10**6 + secs)[0], ctx("Hall Bath"))
+        assert nxt.fixture == fx.id, secs

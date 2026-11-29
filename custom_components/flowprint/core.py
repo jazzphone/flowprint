@@ -191,6 +191,7 @@ class Flowprint:
         # uses, liters, seconds, clean}); and what the last teaching learned
         self.teaching: dict[str, Any] | None = None
         self.last_taught: dict[str, Any] | None = None
+        self._lesson: dict[str, Any] | None = None  # the last teaching, for forget_lesson
         self.listeners: list[Callable[[], None]] = []
 
     # --- start and stop ---
@@ -315,6 +316,7 @@ class Flowprint:
         if appliance:
             kind = kind or "appliance"
         wait = minutes if minutes else (90 if appliance else TEACH_WAIT_MIN)
+        self._lesson = None
         self.teaching = {"fixture_id": fixture_id, "name": name, "kind": kind, "since": t,
                          "until": t + 60.0 * min(wait, TEACH_APPLIANCE_MAX_MIN), "once": not appliance,
                          "uses": 0, "liters": 0.0, "seconds": 0.0, "clean": True}
@@ -325,8 +327,28 @@ class Flowprint:
         if self.teaching is not None:
             self._taught_done(t)
 
+    def forget_lesson(self) -> None:
+        """The last teaching learned someone else's water: undo it. A fixture it made goes; uses it moved go back."""
+        tc, self._lesson = self._lesson, None
+        if not tc:
+            raise FixtureError("There's no lesson to forget")
+        for item in tc.get("records", []):
+            rec = next((r for r in self.book.records if r.id == item["id"]), None)
+            if item["new"]:
+                if rec is not None and rec.fixture in self.book.fixtures:
+                    self.book.remove(rec.fixture)
+            elif rec is not None:
+                rec.fixture, rec.pinned = item["was"], False
+        if self.last_taught is not None:
+            self.last_taught["forgotten"] = True
+        self.save()
+        self.changed(fixtures=True)
+        self._live_shown = None
+        self.live_changed(dt_util.utcnow().timestamp())
+
     def _taught_done(self, t: float) -> None:
         tc, self.teaching = self.teaching, None
+        self._lesson = tc
         fx = self.book.fixtures.get(tc["fixture_id"]) if tc["fixture_id"] else None
         self.last_taught = {
             "fixture_id": tc["fixture_id"], "fixture": fx.name if fx else tc.get("name"), "uses": tc["uses"],
@@ -376,7 +398,9 @@ class Flowprint:
         if label is not None and run.uses and label["run"] == run.start:
             label["use"] = next((u for u in run.uses if u.start <= label["at"] <= u.end), max(run.uses, key=lambda u: u.duration))
         # (teaching: the run's longest use is the fixture's; anything running beside it makes the lesson less clean)
-        tc = self.teaching if self.teaching is not None and run.uses and run.start <= self.teaching["until"] else None
+        # (only water that started after the teaching did: a use already running, someone else's, is no lesson)
+        tc = self.teaching if (self.teaching is not None and run.uses and self.teaching["since"] - 2 <= run.start
+                               <= self.teaching["until"]) else None
         taught = max(run.uses, key=lambda u: u.volume) if tc is not None else None
         if tc is not None:
             label = None
@@ -387,7 +411,9 @@ class Flowprint:
             if label is not None and label.get("use") is use:
                 self.book.relabel(rec.id, label["fixture_id"])
             if use is taught:
+                was, new = rec.fixture, tc["fixture_id"] is None
                 fx = self.book.taught(rec.id, tc["fixture_id"], tc["name"], tc["kind"])
+                tc.setdefault("records", []).append({"id": rec.id, "was": was, "new": new})
                 tc["fixture_id"] = fx.id
                 tc["uses"] += 1
                 tc["liters"] += rec.volume

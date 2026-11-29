@@ -133,6 +133,7 @@ def _register_services(hass: HomeAssistant) -> None:
         }),
     )
     hass.services.async_register(DOMAIN, "stop_teaching", live(lambda fp, d, t: fp.stop_teaching(t)))
+    hass.services.async_register(DOMAIN, "forget_lesson", live(lambda fp, d, t: fp.forget_lesson()))
     hass.services.async_register(
         DOMAIN, "relabel_use",
         correction(lambda fp, d: fp.book.relabel(d["use_id"], d.get("fixture_id"))),

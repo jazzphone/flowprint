@@ -8,6 +8,8 @@ leak alerts.
 
 from __future__ import annotations
 
+import asyncio
+import math
 import re
 import statistics
 from typing import Any
@@ -19,6 +21,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import VolumeFlowRateConverter
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
     APPLIANCE_WORDS,
@@ -51,7 +54,7 @@ from .const import (
 )
 
 BATH_AREA_WORDS = ("bath", "shower", "powder", "restroom", "lavatory")
-from .core import is_fan, power_peaks, room_of
+from .core import is_fan, power_peaks, room_of, to_lpm
 from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recheck, recommend
 from .engine.fixtures import KIND_NAMES
 from .engine.power import scan
@@ -69,6 +72,19 @@ APPLIANCE_FILTER = [
     {"domain": "switch"},
 ]
 
+
+# TEACHING, walked through: how long to keep each kind running (s; a toilet: one flush, no countdown), how to run it,
+# and how long Flowprint waits for the water to stop
+TEACH_HOLD_S = {"faucet": 15, "small": 10, "shower": 45, "bath": 45, "other": 15}
+TEACH_HOW = {
+    "faucet": "the way you usually do, not full open",
+    "small": "the way you usually do",
+    "shower": "at the temperature you usually use",
+    "bath": "as you would to fill it",
+    "toilet": "flush it once",
+    "other": "the way you usually do",
+}
+TEACH_OFF_WAIT_S = 600
 
 # a kind as a person says it in a room ("Guest Bathroom: sink")
 KIND_WORDS = {"faucet": "sink", "toilet": "toilet", "shower": "shower", "bath": "bath", "appliance": "water appliance"}
@@ -448,9 +464,12 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             else:
                 fx = book.fixtures[pick]
                 fp.teach(now, pick, appliance=fx.kind == "appliance")
-                what, appliance = fx.name, fx.kind == "appliance"
-            return self.async_abort(reason="teaching_appliance" if appliance else "teaching",
-                                    description_placeholders={"what": what})
+                what, appliance, kind = fx.name, fx.kind == "appliance", fx.kind
+            if appliance:  # its fills come for an hour or more: no walk-through
+                return self.async_abort(reason="teaching_appliance", description_placeholders={"what": what})
+            self._tw = {"what": what, "kind": kind, "hold": TEACH_HOLD_S.get(kind), "start": None}
+            self._task = None
+            return await self.async_step_teach_on()
         options = [selector.SelectOptionDict(value=f"new|{i['room']}|{i['kind']}",
                                              label=f"{i['room']} {KIND_WORDS.get(i['kind'], i['kind'])} (not found yet)")
                    for i in book.not_found()]
@@ -460,6 +479,96 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         schema = vol.Schema({vol.Required("fixture", default=options[0]["value"]): selector.SelectSelector(
             selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN))})
         return self.async_show_form(step_id="teach", data_schema=schema)
+
+    # THE WALK-THROUGH: turn it on (Flowprint watches for the water), keep it running (a countdown), turn it off, and
+    # what it learned. Each is a progress screen that moves on by itself.
+
+    def _reading(self) -> str:
+        """The water flowing now, as the meter reads it, in the house's units: "0.6 gal/min"."""
+        fp = self._fp()
+        st = self.hass.states.get(fp.flow_sensor)
+        lpm = (to_lpm(st) or 0.0) if st is not None else 0.0
+        gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
+        return f"{lpm / GPM:.1f} gal/min" if gal else f"{lpm:.1f} L/min"
+
+    def _tick(self, step: str, action: str, placeholders: dict[str, str]) -> ConfigFlowResult | None:
+        """A progress screen that shows itself again each second (the countdown and the meter's reading move on),
+        until its step says it's done."""
+        if getattr(self.config_entry, "runtime_data", None) is None:  # Flowprint went away under it (a reload)
+            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
+        if self._task is None:
+            self._task = self.hass.async_create_task(asyncio.sleep(1))
+        if not self._task.done():
+            return self.async_show_progress(step_id=step, progress_action=action, progress_task=self._task,
+                                            description_placeholders={**placeholders, "reading": self._reading()})
+        self._task = None
+        return None
+
+    async def async_step_teach_on(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Turn it on now: Flowprint waits up to 2 minutes for the water."""
+        if getattr(self.config_entry, "runtime_data", None) is None:
+            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
+        fp = self._fp()
+        if fp.splitter.running and fp.teaching is not None and (fp.splitter.run_start or 0) >= fp.teaching["since"] - 2:
+            self._task = None
+            self._tw["start"] = fp.splitter.run_start or dt_util.utcnow().timestamp()
+            return self.async_show_progress_done(next_step_id="teach_hold" if self._tw["hold"] else "teach_off")
+        if fp.teaching is None or dt_util.utcnow().timestamp() > fp.teaching["until"]:  # the 2 minutes ran out
+            self._task = None
+            return self.async_show_progress_done(next_step_id="teach_done")
+        shown = self._tick("teach_on", "teach_on",
+                           {"what": self._tw["what"], "how": TEACH_HOW.get(self._tw["kind"], TEACH_HOW["faucet"])})
+        return shown or self.async_show_progress_done(next_step_id="teach_on")
+
+    async def async_step_teach_hold(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Keep it running: a countdown, a second at a time, with the meter's reading."""
+        if getattr(self.config_entry, "runtime_data", None) is None:
+            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
+        fp = self._fp()
+        left = self._tw["hold"] - (dt_util.utcnow().timestamp() - self._tw["start"])
+        if self._task is None and (left <= 0 or fp.teaching is None or not fp.splitter.running):
+            return self.async_show_progress_done(next_step_id="teach_off")
+        shown = self._tick("teach_hold", "teach_hold", {"what": self._tw["what"], "seconds": str(max(1, math.ceil(left)))})
+        if shown is not None:
+            self.async_update_progress(min(1.0, max(0.0, 1 - left / self._tw["hold"])))
+            return shown
+        return self.async_show_progress_done(next_step_id="teach_hold")
+
+    async def async_step_teach_off(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Turn it off now (or, a toilet: let it refill): Flowprint learns the use when the water stops."""
+        if getattr(self.config_entry, "runtime_data", None) is None:
+            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
+        fp = self._fp()
+        self._tw.setdefault("off_since", dt_util.utcnow().timestamp())
+        if fp.teaching is None or dt_util.utcnow().timestamp() - self._tw["off_since"] > TEACH_OFF_WAIT_S:
+            self._task = None
+            return self.async_show_progress_done(next_step_id="teach_done")
+        shown = self._tick("teach_off", "teach_flush" if self._tw["kind"] == "toilet" else "teach_off", {"what": self._tw["what"]})
+        return shown or self.async_show_progress_done(next_step_id="teach_off")
+
+    async def async_step_teach_done(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """What it learned (its flow and how long it ran), and was that you: keep it, or forget it (someone else's
+        water). Or why it learned nothing."""
+        fp = self._fp()
+        if user_input is not None:
+            if user_input.get("choice") == "forget":
+                fp.forget_lesson()
+                return self.async_abort(reason="teach_forgotten", description_placeholders={"what": self._tw["what"]})
+            return self.async_abort(reason="taught_kept", description_placeholders={"what": self._tw["what"]})
+        if fp.teaching is not None:  # nothing ran (or it never stopped): stop waiting
+            fp.stop_teaching(dt_util.utcnow().timestamp())
+        last = fp.last_taught or {}
+        if not last.get("uses"):
+            return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
+        gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
+        flow = (last.get("flow_lpm") or 0) / (GPM if gal else 1)
+        self._tw["what"] = last.get("fixture") or self._tw["what"]
+        schema = vol.Schema({vol.Required("choice", default="keep"): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=["keep", "forget"], translation_key="teach_result",
+                                          mode=selector.SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="teach_done", data_schema=schema, description_placeholders={
+            "what": self._tw["what"], "flow": f"{flow:.1f} {'gal' if gal else 'L'}/min", "seconds": str(last.get("seconds", 0)),
+            "alone": "" if last.get("clean") else " Something else ran at the same time: Flowprint learned the larger of the two."})
 
     def _saved(self) -> None:
         fp = self._fp()
