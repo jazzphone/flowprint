@@ -27,6 +27,7 @@ from .const import (
     CONF_CONTINUOUS_MINUTES,
     CONF_FLOW_SENSOR,
     CONF_HISTORY_DAYS,
+    CONF_INVENTORY,
     CONF_QUIET_FROM,
     CONF_QUIET_TO,
     CONF_ROOMS,
@@ -66,6 +67,27 @@ APPLIANCE_FILTER = [
     {"domain": "sensor", "device_class": ["power", "enum"]},
     {"domain": "switch"},
 ]
+
+
+# what a room's screen asks, and the inventory's kind for each
+INVENTORY_FIELDS = (("toilets", "toilet"), ("showers", "shower"), ("baths", "bath"), ("sinks", "faucet"),
+                    ("appliances", "appliance"))
+
+
+def guess_inventory(room: str) -> dict[str, int]:
+    """A first guess at what a room has, from its name: the person corrects it."""
+    low = room.casefold()
+    if any(w in low for w in ("powder", "half bath", "half-bath", "lavatory", "wc")):
+        return {"toilet": 1, "faucet": 1}
+    if any(w in low for w in ("bath", "restroom", "shower")):
+        return {"toilet": 1, "shower": 1, "faucet": 1}
+    if "kitchen" in low:
+        return {"faucet": 1, "appliance": 1}
+    if any(w in low for w in ("laundry", "utility")):
+        return {"appliance": 1}
+    if any(w in low for w in ("bar", "pantry", "mud")):
+        return {"faucet": 1}
+    return {}
 
 
 def _suggested(value: Any) -> dict[str, Any]:
@@ -171,7 +193,11 @@ class _Steps:
     async def async_step_rooms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             self._opts[CONF_ROOMS] = user_input.get(CONF_ROOMS, [])
-            return await self.async_step_appliances()
+            # WHAT'S IN EACH ROOM: one screen per room the sensors are in
+            self._inv_rooms = sorted({r for eid in self._opts[CONF_ROOMS] if (r := room_of(self.hass, eid))})
+            said = dict(self._opts.get(CONF_INVENTORY) or {})
+            self._opts[CONF_INVENTORY] = {r: said[r] for r in self._inv_rooms if r in said}
+            return await self.async_step_room()
         current = self._opts.get(CONF_ROOMS)
         if current is None:
             current = suggest_rooms(self.hass)
@@ -181,6 +207,22 @@ class _Steps:
             ),
         })
         return self.async_show_form(step_id="rooms", data_schema=schema)  # type: ignore[attr-defined]
+
+    async def async_step_room(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """What one room has: its toilets, showers, baths, sinks and water appliances. Flowprint never credits, names or
+        splits a fixture into a room that has none of its kind, and says what it hasn't found yet."""
+        if user_input is not None:
+            room = self._inv_rooms.pop(0)
+            self._opts[CONF_INVENTORY][room] = {k: int(user_input.get(f, 0)) for f, k in INVENTORY_FIELDS}
+        if not getattr(self, "_inv_rooms", None):
+            return await self.async_step_appliances()
+        room = self._inv_rooms[0]
+        said = self._opts[CONF_INVENTORY]
+        have = said[room] if room in said else guess_inventory(room)
+        number = selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=6, step=1, mode=selector.NumberSelectorMode.BOX))
+        schema = vol.Schema({vol.Required(f, default=have.get(k, 0)): number for f, k in INVENTORY_FIELDS})
+        return self.async_show_form(step_id="room", data_schema=schema,  # type: ignore[attr-defined]
+                                    description_placeholders={"room": room})
 
     async def _scan(self) -> None:
         """Configure only, once Flowprint knows enough uses: which power sensors follow a fixture."""

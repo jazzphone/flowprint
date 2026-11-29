@@ -56,6 +56,17 @@
           "close_valve": "Only when water hasn't stopped for twice the time above. Leave it off until you trust the alerts.",
           "history_days": "Days of the recorder's history to learn from now, so fixtures show up today instead of in a week. 0 to start fresh."
         }
+      },
+      "room": {
+        "title": "What's in the {room}",
+        "description": "Tell Flowprint what this room has, so it never puts a toilet, a shower or a bath where there isn't one, and can say what it hasn't found yet. Two sinks side by side may well show up as one fixture.",
+        "data": {
+          "toilets": "Toilets",
+          "showers": "Showers",
+          "baths": "Baths",
+          "sinks": "Sinks",
+          "appliances": "Water appliances (dishwasher, washer, ice maker)"
+        }
       }
     },
     "error": {
@@ -142,6 +153,17 @@
         "description": "{name} has {uses} uses.\n\n**Recommended: {recommendation}** ({confidence} confidence), because {reasons}.\n\nAccept it, leave {name} as it is, or remove it (its uses go back to Other).",
         "data": {
           "choice": "Do"
+        }
+      },
+      "room": {
+        "title": "What's in the {room}",
+        "description": "Tell Flowprint what this room has, so it never puts a toilet, a shower or a bath where there isn't one, and can say what it hasn't found yet. Two sinks side by side may well show up as one fixture.",
+        "data": {
+          "toilets": "Toilets",
+          "showers": "Showers",
+          "baths": "Baths",
+          "sinks": "Sinks",
+          "appliances": "Water appliances (dishwasher, washer, ice maker)"
         }
       }
     },

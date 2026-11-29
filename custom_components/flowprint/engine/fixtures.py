@@ -57,6 +57,14 @@ APPLIANCE_SHARE = 0.6
 APPLIANCE_Z = 4.0
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
+
+# --- what's in each room (0.2.8) ------------------------------------------------------------------------------------
+# A person says what each room has: toilets, showers, baths, sinks (faucets) and water appliances. A fixture of a kind
+# is only ever credited to, named for or split into a room that has one. A room not said falls back to its name: a
+# toilet, a shower or a bath only in a room named a bathroom (or with one already kept), anything else anywhere.
+INVENTORY_KINDS = ("toilet", "shower", "bath", "faucet", "appliance")
+BATHROOM_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "wc")
+BATHROOM_KINDS = ("toilet", "shower", "bath")
 KIND_NAMES = {
     "toilet": "Toilet",
     "shower": "Shower",
@@ -181,6 +189,8 @@ class Book:
         self.keep_days = keep_days
         self.fixtures: dict[str, Fixture] = {}
         self.records: list[Record] = []
+        # what each room has, as a person said it ({room: {kind: count}}): the house's, set from its options, not stored
+        self.inventory: dict[str, dict[str, int]] = {}
         self._ids: set[str] = set()
         self._next_fixture = 1
 
@@ -543,27 +553,61 @@ class Book:
         return [(room, share) for room, (_, share) in
                 sorted(_shares(self._credited_rooms(members), len(members)).items(), key=lambda kv: -kv[1][0])]
 
-    def credited_rooms(self, members: list[Record]) -> dict[str, str]:
-        """The room each of these uses is credited to (uses credited to none are left out)."""
-        return self._credited_rooms(members)
+    def credited_rooms(self, members: list[Record], any_room: bool = False) -> dict[str, str]:
+        """The room each of these uses is credited to (uses credited to none are left out). With any_room, also rooms
+        that have no fixture of their kind: the evidence that a fixture's kind is wrong."""
+        return self._credited_rooms(members, any_room)
 
-    def _credited_rooms(self, members: list[Record]) -> dict[str, str]:
-        """The room each of a fixture's uses is credited to (uses credited to none are left out)."""
+    def may_have(self, room: str, kind: str) -> bool:
+        """Whether a fixture of this kind can be in this room: as the person said, else as its name says."""
+        if kind not in INVENTORY_KINDS:
+            return True
+        said = self.inventory.get(room)
+        if said is not None:
+            return said.get(kind, 0) > 0
+        if kind not in BATHROOM_KINDS:
+            return True
+        low = room.casefold()
+        return any(w in low for w in BATHROOM_WORDS) or any(
+            f.confirmed and not f.ignored and f.kind in BATHROOM_KINDS and f.name.casefold().startswith(low + " ")
+            for f in self.fixtures.values())
+
+    def not_found(self) -> list[dict]:
+        """What the person said a room has that no kept fixture is yet: a sink, a toilet, a shower, a bath. (A kept
+        fixture counts for its room by its name, "Hall Bath Faucet"; two sinks of one room may well be one fixture, so
+        a kind kept once there counts as found.)"""
+        out = []
+        for room, kinds in sorted(self.inventory.items()):
+            for kind in ("toilet", "shower", "bath", "faucet"):
+                n = kinds.get(kind, 0)
+                if n and not any(f.confirmed and not f.ignored and f.kind == kind and f.name.casefold().startswith(room.casefold() + " ")
+                                 for f in self.fixtures.values()):
+                    out.append({"room": room, "kind": kind, "count": n})
+        return out
+
+    def _credited_rooms(self, members: list[Record], any_room: bool = False) -> dict[str, str]:
+        """The room each of a fixture's uses is credited to (uses credited to none are left out): never a room that
+        has no fixture of its kind."""
         if not members:
             return {}
+        fx = self.fixtures.get(members[0].fixture) if members[0].fixture and not any_room else None
+        kind = fx.kind if fx is not None else None
+
+        def can(room: str) -> bool:
+            return kind is None or self.may_have(room, kind)
         house = Counter(room for r in self.records for room in _active(r))
         mine = Counter(room for r in members for room in _active(r))
         lift = {room: (mine[room] / len(members)) / (house[room] / len(self.records)) for room in mine}
         out = {}
         for r in members:
-            if r.context.get(AFTER):
+            if r.context.get(AFTER) and can(r.context[AFTER]):
                 out[r.id] = r.context[AFTER]
                 continue
-            humid = _rooms(r, HUMID)
+            humid = {room for room in _rooms(r, HUMID) if can(room)}
             if len(humid) == 1 and r.duration >= SHOWER_MIN_S:
                 out[r.id] = humid.pop()
                 continue
-            typical = [room for room in _active(r) if lift[room] >= 1.0]
+            typical = [room for room in _active(r) if lift[room] >= 1.0 and can(room)]
             if not typical:
                 continue
             latest = r.context.get(ROOM)

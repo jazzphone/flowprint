@@ -36,6 +36,7 @@ from .const import (
     CONF_CONTINUOUS_MINUTES,
     CONF_FLOW_SENSOR,
     CONF_HISTORY_DAYS,
+    CONF_INVENTORY,
     CONF_QUIET_FROM,
     CONF_QUIET_TO,
     CONF_ROOMS,
@@ -171,6 +172,7 @@ class Flowprint:
         self.settings.certain_s = max(self.settings.certain_s, 2 * self.settings.continuous_s)
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.book = Book(keep_days=KEEP_DAYS)
+        self.book.inventory = dict(opts.get(CONF_INVENTORY) or {})
         self.splitter = Splitter()
         self.leaks = LeakWatch(self.book, self.settings)
         self.timelines: dict[str, Timeline] = {}
@@ -197,6 +199,7 @@ class Flowprint:
         data = await self.store.async_load() or {}
         if data.get("book"):
             self.book = Book.from_dict(data["book"], keep_days=KEEP_DAYS)
+            self.book.inventory = dict(self.entry.options.get(CONF_INVENTORY) or {})
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
         self.history_status = "done" if self.history_done else "waiting"

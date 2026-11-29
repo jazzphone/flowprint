@@ -540,3 +540,44 @@ async def test_each_kept_fixture_has_a_teach_button(hass: HomeAssistant, hass_st
     await flush(hass, freezer)
     (ev,) = taught
     assert ev.data["fixture_id"] == "f1" and ev.data["uses"] == 1 and entry.runtime_data.last_use.pinned
+
+
+# --- 0.2.8: what's in each room ---------------------------------------------------------------------------------------
+
+
+async def test_setup_asks_whats_in_each_room_and_flowprint_keeps_to_it(hass: HomeAssistant, hass_storage) -> None:
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+
+    areas, ents = ar.async_get(hass), er.async_get(hass)
+    where = {name: areas.async_create(name).id for name in ("Hall Bathroom", "Kid's Bathroom")}
+    for eid, area in (("binary_sensor.hall_bathroom_motion", "Hall Bathroom"), ("binary_sensor.kids_bathroom_motion", "Kid's Bathroom")):
+        ents.async_get_or_create("binary_sensor", "test", eid.split(".")[1], suggested_object_id=eid.split(".")[1],
+                                 original_device_class="motion")
+        ents.async_update_entity(eid, area_id=where[area])
+        hass.states.async_set(eid, "off", {"device_class": "motion"})
+    set_flow(hass, 0.0)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"flow_sensor": FLOW})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"rooms": ["binary_sensor.hall_bathroom_motion", "binary_sensor.kids_bathroom_motion"]})
+    assert result["step_id"] == "room" and result["description_placeholders"]["room"] == "Hall Bathroom"
+    defaults = {k.schema: k.default() for k in result["data_schema"].schema}
+    assert defaults == {"toilets": 1, "showers": 1, "baths": 0, "sinks": 1, "appliances": 0}  # a bathroom, by its name
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], defaults)
+    assert result["description_placeholders"]["room"] == "Kid's Bathroom"
+    result = await hass.config_entries.flow.async_configure(  # a sink and nothing else
+        result["flow_id"], {"toilets": 0, "showers": 0, "baths": 0, "sinks": 1, "appliances": 0})
+    assert result["step_id"] == "appliances"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"quiet_from": 0, "quiet_to": 5, "continuous_minutes": 60, "history_days": 0})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    inv = result["options"]["inventory"]
+    assert inv["Kid's Bathroom"] == {"toilet": 0, "shower": 0, "bath": 0, "faucet": 1, "appliance": 0}
+    await hass.async_block_till_done()
+    fp = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    assert not fp.book.may_have("Kid's Bathroom", "toilet") and fp.book.may_have("Hall Bathroom", "shower")
+    # nothing kept yet: every fixture said is not found yet, on the review sensor
+    nf = hass.states.get("sensor.flowprint_fixtures_to_review").attributes["not_found"]
+    assert {"room": "Kid's Bathroom", "kind": "faucet", "count": 1} in nf and len(nf) == 4

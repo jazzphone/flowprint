@@ -471,3 +471,35 @@ def test_teaching_a_kept_fixture_a_shape_it_hadnt_shown_gives_it_a_part():
     assert rec.fixture != faucet.id
     book.taught(rec.id, faucet.id)
     assert rec.fixture == faucet.id and len(faucet.parts) == 2
+
+
+# --- 0.2.8: what's in each room ---------------------------------------------------------------------------------------
+
+
+def test_a_room_said_to_have_only_a_sink_is_never_a_toilets():
+    book = Book()
+    for i, u in enumerate(uses(60, 3.0, 32, 60)):  # one toilet, its flushes seen half in a sink-only room next door
+        book.add(u, ctx("Hall Bath" if i % 2 else "Hall Half Bath", hot=0.01))
+    book.regroup()
+    toilet = by_kind(book, "toilet")
+    assert recommend(book, toilet.id).action == "split_by_room"  # unsaid, a "Half Bath" could hold a toilet by its name
+    book.inventory = {"Hall Bath": {"toilet": 1, "faucet": 1}, "Hall Half Bath": {"faucet": 1}}  # said: a sink only
+    rec = recommend(book, toilet.id)
+    assert rec.action == "keep" and rec.names == ["Hall Bath Toilet"], rec
+    book.rename(toilet.id, "Hall Bath Toilet")
+    assert set(book.credited_rooms(book.uses_of(toilet.id)).values()) == {"Hall Bath"}
+
+
+def test_what_a_room_can_have_by_what_was_said_else_by_its_name():
+    book = Book()
+    book.inventory = {"Laundry Room": {"appliance": 1}, "Kid's Bathroom": {"faucet": 1}}
+    assert not book.may_have("Laundry Room", "faucet") and book.may_have("Laundry Room", "appliance")
+    assert not book.may_have("Kid's Bathroom", "toilet") and not book.may_have("Kid's Bathroom", "shower")
+    assert book.may_have("Hall Bath", "toilet") and not book.may_have("Kitchen", "toilet")  # not said: its name
+    assert book.may_have("Kitchen", "faucet") and book.may_have("Anywhere", "small")
+
+
+def test_what_a_room_has_that_no_kept_fixture_is_yet():
+    book = kept_house()  # a kept Hall Bath Toilet and Kitchen Faucet
+    book.inventory = {"Hall Bath": {"toilet": 1, "faucet": 1, "shower": 1}, "Kitchen": {"faucet": 1, "appliance": 1}}
+    assert book.not_found() == [{"room": "Hall Bath", "kind": "shower", "count": 1}, {"room": "Hall Bath", "kind": "faucet", "count": 1}]

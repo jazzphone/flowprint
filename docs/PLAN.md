@@ -210,6 +210,13 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     as long as it's taught. Every label is a use whose fixture is known: it's kept there, and its shape and hints count
     for that fixture from then on.
 
+- **0.2.8, what's in each room.** Setup and Configure ask, room by room, how many toilets, showers, baths, sinks and
+  water appliances each has (a guess from its name first). `Book.may_have(room, kind)` answers from that, else from
+  the room's name as before: credited rooms, splits, names and rechecks keep to it, and a toilet's shape is re-kinded
+  only when none of its main rooms can have a toilet. `not_found` lists what a room was said to have that no kept
+  fixture is yet. On a real house, two facts alone (a bathroom that's only a sink, a laundry room with no sink) moved
+  7 of a toilet's flushes back to its own bathroom and 14 kitchen faucet uses out of the laundry room.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

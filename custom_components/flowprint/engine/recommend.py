@@ -26,16 +26,24 @@ import re
 import statistics
 from dataclasses import dataclass, field
 
-from .fixtures import KIND_NAMES, MIN_ROOM_USES, ROOM_SPLIT_SHARE, Book, Fixture, FixtureError, Record, _shares
+from .fixtures import (
+    BATHROOM_KINDS,
+    KIND_NAMES,
+    MIN_ROOM_USES,
+    ROOM_SPLIT_SHARE,
+    Book,
+    Fixture,
+    FixtureError,
+    Record,
+    _shares,
+)
 from .hints import AFTER, COLD_BELOW, FANS, HOT_FROM, HOT_RATE, OWN_KEYS, Hints
 
 KEEP_ROOM = 0.5  # a room holding this share of a fixture's uses names it
 SURE_ROOM = 0.7
 MOVE_USES = 10
-# A toilet, a shower or a bath is only ever a bathroom's: a room named so, or one where one is already kept. Their shape
-# elsewhere is something else (a kitchen faucet run full, filling a pot).
-BATHROOM_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "wc")
-BATHROOM_KINDS = ("toilet", "shower", "bath")
+# A toilet, a shower or a bath is only ever a bathroom's: a room that has one (as the person said, or as its name says:
+# Book.may_have). Their shape elsewhere is something else (a kitchen faucet run full, filling a pot).
 SINK_ROOM_WORDS = ("kitchen", "laundry", "utility", "mud", "bar", "pantry", "garage")  # a room's uses in a fixture this many, whatever their share, are worth moving to that room's own
 SPLIT_COVER = 0.75  # a split is sure when its rooms hold this share of the uses between them
 APPLIANCE_SHARE = 0.6
@@ -161,10 +169,11 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
         return Recommendation(fid, "merge" if into else "appliance", [name], "appliance", _level(score), reasons,
                               joins=[into], entity_id=key)
 
-    credited = book.credited_rooms(members)
+    credited = book.credited_rooms(members, any_room=True)  # (every room: a kind wrong for its room shows here)
     rooms = sorted(_shares(credited, n).items(), key=lambda kv: -kv[1][0])
     big = [(room, share) for room, (c, share) in rooms if share >= ROOM_SPLIT_SHARE and c >= MIN_ROOM_USES]
-    if kind in BATHROOM_KINDS and rooms and not is_bathroom(book, rooms[0][0]):
+    main = [room for room, (c, share) in rooms if share >= ROOM_SPLIT_SHARE] or [rooms[0][0]] if rooms else []
+    if kind in BATHROOM_KINDS and main and not any(book.may_have(room, kind) for room in main):
         # A toilet's shape where there is no toilet: what it really is, a sink's use most likely.
         room = rooms[0][0]
         was = base.lower()
@@ -173,8 +182,8 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
         score -= 1
         doubt = True
         reasons.insert(0, f"a {was}'s flow and length, but in the {room}, which has no {was}")
-    if kind in BATHROOM_KINDS:
-        big = [(room, share) for room, share in big if is_bathroom(book, room)]
+    big = [(room, share) for room, share in big if book.may_have(room, kind)]
+    rooms = [(room, cs) for room, cs in rooms if book.may_have(room, kind)]
 
     def fan_of(room: str, uses: list[Record]) -> None:
         """A room's exhaust fan running with most of these uses vouches for it."""
@@ -217,11 +226,7 @@ def _level(score: int) -> str:
 
 def is_bathroom(book: Book, room: str) -> bool:
     """A room a toilet, a shower or a bath can be in."""
-    low = room.casefold()
-    if any(w in low for w in BATHROOM_WORDS):
-        return True
-    return any(f.confirmed and not f.ignored and f.kind in BATHROOM_KINDS and f.name.casefold().startswith(low + " ")
-               for f in book.fixtures.values())
+    return book.may_have(room, "toilet")
 
 
 def _score_level(score: int) -> str:
@@ -318,6 +323,7 @@ def recheck(book: Book, fid: str, hints: Hints | None = None) -> Recommendation 
     credited = book.credited_rooms(members)
     rooms = sorted(_shares(credited, n).items(), key=lambda kv: -kv[1][0])
     base = KIND_NAMES.get(fx.kind, "Fixture")
+    rooms = [(room, cs) for room, cs in rooms if book.may_have(room, fx.kind)]
     if _SHAPE_NAME.fullmatch(fx.name):  # still named for its shape: name it for its room, or join that room's
         if not rooms or rooms[0][1][1] < KEEP_ROOM:
             return None

@@ -69,7 +69,7 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
 
 ## Set up
 
-Setup is four short screens. Only the first one is required.
+Setup is a few short screens. Only the first one is required.
 
 1. **Your water meter.** Pick the sensor that reports how fast water is flowing now. For a Droplet it's the one named
    like `sensor.droplet_..._flow_rate`.
@@ -79,13 +79,18 @@ Setup is four short screens. Only the first one is required.
    (Settings → Areas). Flowprint picks door sensors only if you add them. It also picks the **humidity sensors of
    bathrooms**: a shower's humidity rises in its bathroom and nowhere else, which tells two showers apart better than
    any motion sensor.
-3. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
+3. **What's in each room.** One screen for each room your sensors are in: how many toilets, showers, baths, sinks
+   and water appliances it has. Flowprint fills in a guess from the room's name; put it right. It's the surest thing
+   Flowprint knows: it never credits, names or splits a toilet, a shower or a bath into a room that has none (a
+   bathroom that's only a sink, a laundry room with no sink), and *Fixtures to review* lists what you said a room has
+   that it hasn't found yet (`not_found`), one to **Teach**.
+4. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
    heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
    above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles
    at 3 W and works at 300 W: try 15 or 20). Not sure which circuit is which? Skip it for now: after a few days,
    **Configure → Rooms and appliances** scans every power sensor against your water and lists the ones that run with
    a fixture, with the watts already filled in.
-4. **Leak alerts.**
+5. **Leak alerts.**
    - **Quiet hours** are when nobody should be using much water (midnight to 5 a.m. to start).
    - **Away when** is optional: a zone (away when no one is in it, like `zone.home`), an alarm panel (away when
      armed away or vacation), or a toggle (away when on).

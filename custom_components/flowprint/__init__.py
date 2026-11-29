@@ -238,4 +238,6 @@ def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
         "history": fp.history_status,
         "leaks": [{"kind": a.kind, "text": a.text, "since": dt_util.utc_from_timestamp(a.since).isoformat(),
                    "certain": a.certain, "fixture_id": a.fixture} for a in fp.leaks.active.values()],
+        # what a person said a room has that no kept fixture is yet (Configure -> Rooms: what's in each room)
+        "not_found": book.not_found(),
     }

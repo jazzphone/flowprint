@@ -144,8 +144,9 @@ class ToReview(FlowprintEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        # (not_found: what a room was said to have that no kept fixture is yet -- a sink, a toilet: one to Teach)
         return {"fixtures": self._candidates(), "history": self.fp.history_status,
-                "kept": [f.name for f in self.fp.kept()]}
+                "kept": [f.name for f in self.fp.kept()], "not_found": self.fp.book.not_found()}
 
 
 class UsesToday(FixtureEntity, SensorEntity):
