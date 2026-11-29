@@ -18,7 +18,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import FlowprintConfigEntry
+from . import FlowprintConfigEntry, report
 from .const import DOMAIN, REVIEW_SHARE, REVIEW_USES, SIGNAL_FIXTURES
 from .engine.fixtures import KIND_NAMES
 from .entity import FixtureEntity, FlowprintEntity, find_device, other_device
@@ -98,12 +98,18 @@ class WaterToday(FlowprintEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 1
 
+    _unrecorded_attributes = frozenset({"unit", "hours", "fixtures", "usual_day_liters"})
+
     def __init__(self, fp) -> None:
         super().__init__(fp, "water_today")
 
     @property
     def last_reset(self):
         return dt_util.start_of_local_day()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return report.today(self.fp)
 
     @property
     def native_value(self) -> float:
@@ -166,8 +172,14 @@ class FixtureWaterToday(FixtureEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 1
 
+    _unrecorded_attributes = frozenset({"unit", "fixture_id", "kind", "room", "week", "usual", "recent", "uses_today"})
+
     def __init__(self, fp, fid) -> None:
         super().__init__(fp, fid, "water_today")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return report.fixture(self.fp, self.fid) if self.fid in self.fp.book.fixtures else {}
 
     @property
     def last_reset(self):
@@ -227,12 +239,18 @@ class OtherWaterToday(_Other, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 1
 
+    _unrecorded_attributes = frozenset({"unit", "fixture_id", "kind", "room", "week", "usual", "recent", "uses_today"})
+
     def __init__(self, fp) -> None:
         super().__init__(fp, "water_today")
 
     @property
     def last_reset(self):
         return dt_util.start_of_local_day()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return report.fixture(self.fp, None)
 
     @property
     def native_value(self) -> float:

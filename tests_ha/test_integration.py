@@ -390,3 +390,20 @@ async def test_check_kept_fixtures_renames_one_still_named_for_its_shape(hass: H
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "check_kept"})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "kept_all_good"
+
+
+async def test_the_water_sensors_carry_what_a_dashboard_draws(hass: HomeAssistant, hass_storage, freezer) -> None:
+    await setup(hass, hass_storage, book_with(kept=True))
+    await flush(hass, freezer)
+    house = hass.states.get("sensor.flowprint_water_today").attributes
+    assert house["unit"]["volume"] == "L" and len(house["hours"]) == 24
+    assert sum(sum(h.values()) for h in house["hours"]) > 0
+    (row,) = [f for f in house["fixtures"] if f["name"] == "Hall Toilet"]
+    assert row["kind"] == "toilet" and row["uses"] == 1
+    assert house["usual_day_liters"] is not None
+    toilet = hass.states.get("sensor.hall_toilet_water_today").attributes
+    assert toilet["kind"] == "toilet" and toilet["fixture_id"] == "f1" and len(toilet["week"]) == 7
+    assert toilet["uses_today"] == 1
+    assert toilet["usual"]["duration_s"] > 20 and len(toilet["recent"]) == 5
+    other = hass.states.get("sensor.other_water_today").attributes
+    assert other["kind"] == "other" and other["fixture_id"] is None

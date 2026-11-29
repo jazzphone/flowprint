@@ -182,6 +182,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   toilet's flow and length: the kitchen faucet run full. Such a candidate is now a faucet (kitchen, laundry, utility
   rooms) or other, never more than medium, and says why; a split by room leaves out rooms that aren't bathrooms.
 
+- **0.2.6, for dashboards.** The water sensors carry what a dashboard draws, as attributes left out of the recorder:
+  the house's Water today has today's water by hour and kind, today's fixtures and a usual day; each fixture's (and
+  Other's) has its kind, room, uses today, its last 7 days, its usual use and its recent uses (`report.py`). Mantel's
+  Water page reads them.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

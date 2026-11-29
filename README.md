@@ -30,6 +30,8 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
   fixtures), so your fixtures and Other always add up to all your water.
 - **Last use** and **Water today** sensors for the whole house, and a **Fixtures to review** count.
 - An event for every use (`flowprint_use`) and every leak alert (`flowprint_leak`), for your automations.
+- Everything a dashboard needs on the sensors themselves: the house's **Water today** carries today by the hour and by
+  fixture, and each fixture's carries its room, kind, week, usual use and recent uses (liters; not recorded).
 - Optionally, it **closes your shut-off valve** when a leak is certain.
 
 ## What you need
