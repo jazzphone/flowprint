@@ -7,9 +7,9 @@ Every fixture leaves a flow fingerprint. A toilet refills at about 3 gal/min for
 ice maker sips on a schedule. Flowprint watches a whole-house flow-rate sensor, splits the flow into separate uses
 (including ones that overlap), groups the uses that look alike into fixtures you name, and watches for leaks.
 
-> **Status: building.** Nothing to install yet. The engine splits flow into uses, groups them into fixtures and uses
-> room and appliance sensors to tell look-alikes apart (see [the plan](docs/PLAN.md)); leaks and the Home Assistant
-> side come next.
+> **Status: building.** Nothing to install yet. The engine splits flow into uses, groups them into fixtures, tells
+> look-alikes apart with room and appliance sensors, and watches for leaks (see [the plan](docs/PLAN.md)); the Home
+> Assistant side comes next.
 
 ## What it will do
 
@@ -27,10 +27,11 @@ ice maker sips on a schedule. Flowprint watches a whole-house flow-rate sensor, 
 - Learns from what you correct.
 
 ### Leaks
-- **Continuous flow**: the water never stops for hours (a dripping faucet, a running toilet, a slab leak).
+- **Continuous flow**: the water hasn't stopped for an hour (a running toilet, a hose left on, a burst pipe).
+- **Trickle**: a small flow that never stops (a dripping faucet, a slab leak).
 - **Repeated refills**: the same small refill again and again with no one around (a toilet flapper).
-- **Too long**: a use runs well past its fixture's usual (a stuck fill valve, a hose left on).
-- **Unusual**: a large use at night or while everyone is away.
+- **Too long**: water runs far longer than anything in the house runs at that flow (a stuck fill valve, a hose).
+- **Unusual**: a large use at night or while everyone is away, with no appliance running.
 - Optionally closes a shut-off valve when a leak is certain.
 
 ### In Home Assistant

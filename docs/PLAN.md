@@ -57,15 +57,30 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
    - **Crediting a room.** A use is credited to one of its active rooms: of those more typical of its fixture than of
      the house's uses (lift of 1 or more), the most recently active, else the most typical. A busy kitchen, active
      during many flushes, isn't credited with them.
+   - **Appliances.** A running sensor, a machine state, or a power sensor above a threshold. A power sensor counts as
+     on when it was above its threshold within 10 minutes of the start: a machine filling may draw little power
+     between its heating and its pumping.
    - **Suggestions.** A fixture whose uses come from two or more rooms (12% and 5 uses each) suggests a split by room;
      one mostly in one room (60%) suggests its name ("Kitchen Faucet"); one whose uses mostly start while an appliance
-     runs (60%, three times the house's rate) suggests the appliance.
+     runs (60%, and a binomial z-score of 4 over the house's rate: a washer-dryer runs for hours, so it is on during
+     many of the house's uses) suggests the appliance.
+   - **What hints can't do.** Two sinks in one room that run alike stay one fixture unless something tells them
+     apart (a sensor per sink, or different flows).
    - **Look-alikes.** Splitting by room makes fixtures with the same shape, named for their rooms. Among fixtures a use
      fits, it goes to the one its hints match best: its shape distance, how many uses each has, and each room active or
      not and each appliance on or off as each fixture's uses have them.
-3. **Leaks.** Continuous flow (never zero for hours), repeated refills (the same small use again and again, a toilet
-   flapper), too long (a use well past its fixture's usual), unusual (a large use at night or while everyone is away).
-   Each is a binary sensor; an optional valve closes on a certain leak.
+3. **Leaks** (`engine/leaks.py`). Five checks, each an alert the integration makes a binary sensor:
+   - **continuous**: the flow hasn't reached zero for an hour; certain at two hours (when a shut-off valve may close).
+   - **low_flow**: a trickle under 0.25 gal/min that hasn't stopped for 30 minutes.
+   - **too_long**: the flow has held at one level longer than anything in the house runs at that flow: 3 times the
+     usual long duration of the fixtures at that flow, 1.5 times the longest use the house has had at it, and at least
+     15 minutes. Checked live, from the splitter's view of the open run (`Splitter.live`).
+   - **refills**: four alike uses in six hours at fairly even gaps, none with a room active or an appliance running
+     (a toilet flapper). Uses of a fixture a person kept as something other than a toilet don't count, so naming the
+     ice maker quiets it.
+   - **unusual**: 5 gallons or 10 minutes in the quiet hours (midnight to 5, the house's time) or while away, with no
+     appliance running, and not a kept appliance or irrigation fixture.
+   The flow checks end when the water stops; refills and unusual hold 12 hours or until cleared.
 4. **The integration.** Config flow (the flow sensor, hint sensors, leak settings), a state listener feeding the
    engine, `.storage/flowprint` for fixtures and recent uses, a backfill from the recorder on first setup so fixtures
    appear on day one, entities per fixture (uses today, volume today, last used, running), a `flowprint_use` event per
@@ -88,6 +103,18 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   the quick faucet uses and the small sips are the kitchen's (a sink, and a refrigerator's ice maker or dispenser).
   The washer's fills don't stand out: 7.5% of uses start while it runs, spread over candidates, so its fills look like
   other fixtures. An appliance that reports its own water use could be matched by volume instead.
+
+- **2026-11-29, power hints and leaks built.** The laundry circuit's power (above 100 W) names two candidates as the
+  washer's fills: 69 quick 0.43 gal fills (99% while it runs) and 30 longer 2.4 gal ones (93%); at night they come
+  with no room active. The dishwasher circuit shows its runs cleanly but little water during them: its fills are
+  small, slow uses. Replayed as if live over the two weeks, the leak checks raise nothing once the house's own long
+  uses count (a low-flow shower had looked too long before it had a fixture). With five leaks planted in quiet
+  stretches of the real readings, they catch a flapper (refills), a drip (low_flow), a night fill (unusual) and a hose
+  (too_long at 15 min, continuous at 60); a toilet running 25 minutes by day at a shower's flow is caught only as
+  continuous at an hour.
+- **A steady flow isn't the meter's ramp.** A flow that held perfectly still to the end of its run (a drip) had been
+  taken for the meter's ramp down and flattened to nothing. Now a ramp must fall, and a still lead-in of more than a few
+  reports is kept as flow.
 
 ## Testing
 

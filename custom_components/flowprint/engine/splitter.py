@@ -17,9 +17,11 @@ from .samples import LOST_S, Reading, per_second, spread
 # on a Droplet). The ramp is the end of a falling stretch, back from its end for as long as no 4 seconds of it fall
 # more than this (L/min); the cliff before it is the close itself.
 SETTLE_4S = 0.37
+STEADY_S = 12
 # A ramp lasts at least this long (s) and falls at least this much (L/min).
 RAMP_MIN_S = 8
 RAMP_MIN_DROP = 0.1
+RAMP_END_DROP = 0.02  # into the run's end: two of a Droplet's steps
 
 # --- level stretches ------------------------------------------------------------------------------------------------
 # Two stretches differ when their flows differ by this much (L/min), or by this share of the higher one.
@@ -66,6 +68,15 @@ class Run:
     lost: bool = False  # the sensor was lost before the flow reached zero
 
 
+@dataclass(slots=True)
+class Live:
+    """A run still open."""
+
+    start: float
+    level: float  # L/min, the flow now
+    level_since: float  # when the flow last changed to it
+
+
 class Splitter:
     """Readings in as the sensor reports them; a finished run out when the flow reaches zero."""
 
@@ -95,6 +106,18 @@ class Splitter:
             return self._close(reading.t, lost=False)
         self._before = reading
         return out
+
+    def live(self, now: float) -> Live | None:
+        """The open run so far: when it started, the flow now (the last level stretch) and since when it has held."""
+        if not self._readings:
+            return None
+        pts = list(spread(self._readings))
+        start = pts[0].t
+        x = per_second(pts, start, max(now, pts[-1].t + 1))
+        if not x:
+            return None
+        a, _, level = _stretches(settle(x))[-1]
+        return Live(start=start, level=level, level_since=start + a)
 
     def finish(self, t: float) -> Run | None:
         """Close a run still open (Home Assistant stopping), as lost."""
@@ -142,9 +165,17 @@ def settle(x: list[float]) -> list[float]:
         k = j
         while k > i and x[k - 1] - x[min(k + 3, j)] <= SETTLE_4S:
             k -= 1
-        # A ramp into the run's end settles to zero, however little it fell.
+        # A flow that held perfectly steady before the ramp began (longer than a few reports) is a flow, not the
+        # ramp. A hold of a report or two is only the meter's cadence.
+        flat = k
+        while flat < j and x[flat + 1] == x[flat]:
+            flat += 1
+        if flat - k >= STEADY_S:
+            k = flat
+        # A ramp into the run's end settles to zero, however little it fell, so long as it fell: a flow that held
+        # perfectly steady to the end is a flow, not a ramp.
         at_end = j == n - 1
-        if j - k >= RAMP_MIN_S and (at_end or x[k] - x[j] >= RAMP_MIN_DROP):
+        if j - k >= RAMP_MIN_S and x[k] - x[j] >= (RAMP_END_DROP if at_end else RAMP_MIN_DROP):
             level = 0.0 if at_end else x[j]
             for m in range(k, j + 1):
                 y[m] = level

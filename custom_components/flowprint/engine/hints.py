@@ -44,6 +44,9 @@ class ApplianceHint:
     entity_id: str
     name: str
     on_above: float | None = None  # a numeric sensor (power, W) is on above this
+    # On when it was on at any time this close to the start (s): a machine filling with water may draw little power
+    # for a few minutes between its heating and its pumping.
+    within_s: float = 0.0
 
 
 def is_on(state: str | None, on_above: float | None = None) -> bool:
@@ -88,6 +91,14 @@ class Timeline:
             i -= 1
         return None
 
+    def on_within(self, t: float, within: float, on_above: float | None = None) -> bool:
+        """On at any time from t - within to t + within."""
+        if is_on(self.state_at(t - within), on_above):
+            return True
+        lo = bisect.bisect_right(self.times, t - within)
+        hi = bisect.bisect_right(self.times, t + within)
+        return any(is_on(st, on_above) for st in self.states[lo:hi])
+
     def prune(self, before: float) -> None:
         """Forget states older than before, keeping the one in force then."""
         i = bisect.bisect_right(self.times, before) - 1
@@ -117,7 +128,7 @@ class Hints:
             out[ROOMS] = ",".join(sorted(active))
         for h in self.appliances:
             tl = timelines.get(h.entity_id)
-            out[h.entity_id] = "on" if tl and is_on(tl.state_at(t), h.on_above) else "off"
+            out[h.entity_id] = "on" if tl and tl.on_within(t, h.within_s, h.on_above) else "off"
         return out
 
     def active_rooms(self, t: float, timelines: dict[str, Timeline]) -> set[str]:
@@ -163,7 +174,8 @@ class Hints:
         return {
             "rooms": [{"entity_id": h.entity_id, "room": h.room} for h in self.rooms],
             "appliances": [
-                {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above} for h in self.appliances
+                {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above, "within_s": h.within_s}
+                for h in self.appliances
             ],
         }
 
@@ -172,6 +184,7 @@ class Hints:
         return cls(
             rooms=[RoomHint(r["entity_id"], r["room"]) for r in data.get("rooms", [])],
             appliances=[
-                ApplianceHint(a["entity_id"], a["name"], a.get("on_above")) for a in data.get("appliances", [])
+                ApplianceHint(a["entity_id"], a["name"], a.get("on_above"), a.get("within_s", 0.0))
+                for a in data.get("appliances", [])
             ],
         )

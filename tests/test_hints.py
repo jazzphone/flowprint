@@ -92,6 +92,16 @@ def test_the_context_has_the_room_and_each_appliance():
     }
 
 
+def test_a_power_sensor_counts_as_on_near_a_run():
+    h = ApplianceHint("sensor.dishwasher_power", "Dishwasher", on_above=10.0, within_s=600)
+    hints = Hints(appliances=[h])
+    lines = {"sensor.dishwasher_power": tl((0, "2"), (100, "950"), (2000, "3"))}
+    assert hints.context(T0 + 50, lines)["sensor.dishwasher_power"] == "on"  # filling, before the heat
+    assert hints.context(T0 + 2400, lines)["sensor.dishwasher_power"] == "on"  # just after
+    assert hints.context(T0 + 3000, lines)["sensor.dishwasher_power"] == "off"
+    assert Hints.from_dict(hints.to_dict()) == hints
+
+
 def test_hints_round_trip():
     assert Hints.from_dict(HINTS.to_dict()) == HINTS
 

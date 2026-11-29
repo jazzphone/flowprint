@@ -8,6 +8,8 @@ The export is the REST API's history (GET /api/history/period/<start>?filter_ent
   python tools/replay.py local/flow.json --fixtures --save local/book.json  # the fixtures it groups
   python tools/replay.py local/flow.json --fixtures --hints local/hints-config.json --hints-history local/hints.json
 
+  python tools/replay.py local/flow.json --leaks --hints ... --hints-history ...  # the leak alerts, as if live
+
 --hints is a Hints JSON ({"rooms": [{"entity_id", "room"}], "appliances": [{"entity_id", "name", "on_above"}]});
 --hints-history is the same REST history export for those entities.
 """
@@ -24,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine_path  # noqa: F401
-from flowprint_engine import GPM, Book, Hints, Reading, Splitter, Timeline
+from flowprint_engine import GPM, Book, Hints, LeakSettings, LeakWatch, Reading, Splitter, Timeline
 from flowprint_engine.hints import ROOM
 
 TO_LPM = {"gal/min": GPM, "L/min": 1.0, "m³/h": 1000 / 60}
@@ -53,10 +55,15 @@ def main() -> int:
     ap.add_argument("--uses", action="store_true", help="print each use")
     ap.add_argument("--fixtures", action="store_true", help="group the uses into fixtures and print them")
     ap.add_argument("--save", type=Path, help="with --fixtures: write the book (fixtures and uses) here as JSON")
-    ap.add_argument("--hints", type=Path, help="with --fixtures: the hint sensors (JSON)")
+    ap.add_argument("--leaks", action="store_true", help="replay as if live and print the leak alerts")
+    ap.add_argument("--hints", type=Path, help="with --fixtures or --leaks: the hint sensors (JSON)")
     ap.add_argument("--hints-history", type=Path, help="with --hints: their history export")
     a = ap.parse_args()
     tz = ZoneInfo(a.tz)
+    if a.leaks:
+        hints = Hints.from_dict(json.loads(a.hints.read_text())) if a.hints else Hints()
+        lines = timelines(a.hints_history) if a.hints_history else {}
+        return print_leaks(readings(a.export, a.unit), hints, lines, a.tz)
 
     sp, runs = Splitter(), []
     for r in readings(a.export, a.unit):
@@ -114,6 +121,36 @@ def timelines(path: Path) -> dict[str, Timeline]:
         for r in rows:
             line.add(dt.datetime.fromisoformat(r.get("last_changed") or r["last_updated"]).timestamp(), r["state"])
     return out
+
+
+def print_leaks(rs: list[Reading], hints: Hints, lines, tz_name: str) -> int:
+    """Feed the readings in order, as Home Assistant would: the flow checks every 30 s while water runs, the use
+    checks as each use is kept, the fixtures regrouped each local midnight."""
+    tz = ZoneInfo(tz_name)
+    book, sp = Book(), Splitter()
+    w = LeakWatch(book, LeakSettings(timezone=tz_name))
+    alerts = []
+    last_live, day = 0.0, None
+    for r in rs:
+        today = dt.datetime.fromtimestamp(r.t, tz).date()
+        if today != day:
+            book.regroup()
+            day = today
+        while sp.running and r.t - last_live >= 30:  # the flow checks run on a clock, readings or not
+            last_live += 30
+            alerts += w.live(last_live, sp.live(last_live))
+        run = sp.feed(r)
+        if run:
+            for u in run.uses:
+                rec = book.add(u, hints.context(u.start, lines))
+                alerts += w.use(rec)
+            alerts += w.live(r.t, None)
+        elif not sp.running or last_live < (sp.run_start or 0):
+            last_live = r.t
+    print(f"\n{len(alerts)} alerts")
+    for al in alerts:
+        print(f"  {dt.datetime.fromtimestamp(al.since, tz):%a %m-%d %H:%M}  {al.kind:<10} {al.text}")
+    return 0
 
 
 def print_fixtures(uses, days: int, save: Path | None, hints: Hints | None = None, lines=None) -> int:

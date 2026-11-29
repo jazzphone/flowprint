@@ -91,6 +91,11 @@ def test_the_meters_settling_toward_a_running_faucet_is_not_a_use():
     assert len(run.uses) == 2
 
 
+def test_a_perfectly_steady_flow_to_the_end_is_a_use_not_a_ramp():
+    (u,) = one_run([(0, 600, 0.45)]).uses
+    assert not u.small and abs(u.duration - 600) <= 8 and near(u.flow, 0.45)
+
+
 def test_two_flushes_apart_are_two_runs():
     a, b = runs_of([(0, 30, 12.0), (300, 330, 10.0)], noise=0.15)
     assert len(a.uses) == len(b.uses) == 1

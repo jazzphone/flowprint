@@ -40,10 +40,11 @@ ROOM_SPLIT_SHARE = 0.12
 MIN_ROOM_USES = 5
 # A fixture is in a room when this share of its uses come from it.
 ROOM_SHARE = 0.6
-# A fixture is an appliance's when this share of its uses start while it runs, this many times more often than the
-# house's uses do.
+# A fixture is an appliance's when this share of its uses start while it runs, and that is this many standard
+# deviations more than the house's uses would give by chance (a binomial z-score). A machine that runs for hours
+# (a washer-dryer) is on during many of the house's uses, so how often alone says little.
 APPLIANCE_SHARE = 0.6
-APPLIANCE_LIFT = 3.0
+APPLIANCE_Z = 4.0
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
 KIND_NAMES = {
@@ -380,7 +381,9 @@ class Book:
             on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
             seen = [r for r in self.records if key in r.context]
             base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
-            if on >= APPLIANCE_SHARE and on >= APPLIANCE_LIFT * base_on:
+            n = len(members)
+            z = (on - base_on) * n / math.sqrt(n * base_on * (1 - base_on)) if 0 < base_on < 1 else 0.0
+            if on >= APPLIANCE_SHARE and z >= APPLIANCE_Z:
                 name = names.get(key, key)
                 out.append(Suggestion("appliance", f"{on:.0%} of its uses start while {name} runs: it is {name}?",
                                       share=on, name=self._free_name_like(name, fid), entity_id=key))
