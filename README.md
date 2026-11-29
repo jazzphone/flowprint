@@ -83,7 +83,8 @@ Setup is a few short screens. Only the first one is required.
    and water appliances it has. Flowprint fills in a guess from the room's name; put it right. It's the surest thing
    Flowprint knows: it never credits, names or splits a toilet, a shower or a bath into a room that has none (a
    bathroom that's only a sink, a laundry room with no sink), and *Fixtures to review* lists what you said a room has
-   that it hasn't found yet (`not_found`), one to **Teach**.
+   that it hasn't found yet (`not_found`), one to **Teach**: Configure's review shows them, and **Configure → Teach a
+   fixture** lists them first ("Guest Bathroom sink (not found yet)"): pick one, run it, and it's a kept fixture.
 4. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
    heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
    above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles

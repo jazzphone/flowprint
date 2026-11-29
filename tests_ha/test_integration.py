@@ -581,3 +581,23 @@ async def test_setup_asks_whats_in_each_room_and_flowprint_keeps_to_it(hass: Hom
     # nothing kept yet: every fixture said is not found yet, on the review sensor
     nf = hass.states.get("sensor.flowprint_fixtures_to_review").attributes["not_found"]
     assert {"room": "Kid's Bathroom", "kind": "faucet", "count": 1} in nf and len(nf) == 4
+
+
+async def test_configure_says_whats_not_found_and_teaches_it(hass: HomeAssistant, hass_storage) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [], "history_days": 0,
+        "inventory": {"Hall": {"toilet": 1, "faucet": 1}}})  # the kept fixture is "Hall Toilet": the sink isn't found
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "teach" in result["menu_options"]
+    review = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "review"})
+    assert review["type"] is FlowResultType.ABORT and "Hall: sink" in review["description_placeholders"]["not_found"]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "teach"})
+    options = [o["value"] for o in result["data_schema"].schema["fixture"].config["options"]]
+    assert options == ["new|Hall|faucet", "f1"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"fixture": "new|Hall|faucet"})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "teaching"
+    assert result["description_placeholders"]["what"] == "Hall Faucet"
+    tc = entry.runtime_data.teaching
+    assert tc["name"] == "Hall Faucet" and tc["kind"] == "faucet" and tc["once"]
+    assert entry.options["inventory"] == {"Hall": {"toilet": 1, "faucet": 1}}  # teaching changed nothing in the settings

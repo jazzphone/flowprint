@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import VolumeFlowRateConverter
 
 from .const import (
@@ -68,6 +69,9 @@ APPLIANCE_FILTER = [
     {"domain": "switch"},
 ]
 
+
+# a kind as a person says it in a room ("Guest Bathroom: sink")
+KIND_WORDS = {"faucet": "sink", "toilet": "toilet", "shower": "shower", "bath": "bath", "appliance": "water appliance"}
 
 # what a room's screen asks, and the inventory's kind for each
 INVENTORY_FIELDS = (("toilets", "toilet"), ("showers", "shower"), ("baths", "bath"), ("sinks", "faucet"),
@@ -393,7 +397,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._opts = {k: (list(v) if isinstance(v, list) else v) for k, v in self.config_entry.options.items()}
         self._opts[CONF_APPLIANCES] = [dict(a) for a in self.config_entry.options.get(CONF_APPLIANCES, [])]
-        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "rooms", "leaks"])
+        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "teach", "rooms", "leaks"])
 
     def _finish(self) -> ConfigFlowResult:
         return self.async_create_entry(data=self._opts)
@@ -417,6 +421,46 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         rows.sort(reverse=True)
         return [fid for _, fid in rows]
 
+    def _not_found(self) -> str:
+        """What a room was said to have that no kept fixture is yet, for a screen: a line per room."""
+        rows: dict[str, list[str]] = {}
+        for item in self._fp().book.not_found():
+            rows.setdefault(item["room"], []).append(KIND_WORDS.get(item["kind"], item["kind"]))
+        if not rows:
+            return ""
+        return "\n\n**Not found yet** (Teach a fixture, from the menu):\n" + "\n".join(
+            f"- {room}: {', '.join(kinds)}" for room, kinds in rows.items())
+
+    # --- teaching ---
+
+    async def async_step_teach(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Teach a fixture: one not found yet (a new kept fixture), or a kept one. Flowprint waits for the water."""
+        fp = self._fp()
+        book = fp.book
+        if user_input is not None:
+            pick = user_input["fixture"]
+            now = dt_util.utcnow().timestamp()
+            if pick.startswith("new|"):
+                _, room, kind = pick.split("|", 2)
+                name = f"{room} {KIND_NAMES.get(kind, 'Fixture')}"
+                fp.teach(now, name=name, kind=kind)
+                what, appliance = name, kind == "appliance"
+            else:
+                fx = book.fixtures[pick]
+                fp.teach(now, pick, appliance=fx.kind == "appliance")
+                what, appliance = fx.name, fx.kind == "appliance"
+            return self.async_abort(reason="teaching_appliance" if appliance else "teaching",
+                                    description_placeholders={"what": what})
+        options = [selector.SelectOptionDict(value=f"new|{i['room']}|{i['kind']}",
+                                             label=f"{i['room']} {KIND_WORDS.get(i['kind'], i['kind'])} (not found yet)")
+                   for i in book.not_found()]
+        options += [selector.SelectOptionDict(value=f.id, label=f.name) for f in sorted(fp.kept(), key=lambda f: f.name)]
+        if not options:
+            return self.async_abort(reason="nothing_to_teach")
+        schema = vol.Schema({vol.Required("fixture", default=options[0]["value"]): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN))})
+        return self.async_show_form(step_id="teach", data_schema=schema)
+
     def _saved(self) -> None:
         fp = self._fp()
         fp.save()
@@ -434,7 +478,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             return await self.async_step_review_one()
         candidates = self._candidates()
         if not candidates:
-            return self.async_abort(reason="nothing_to_review")
+            return self.async_abort(reason="nothing_to_review", description_placeholders={"not_found": self._not_found()})
         sure = plan_sure(fp.book, fp.hints, candidates)  # in the order they'll be done, each after the ones before
         if not sure:
             self._queue = candidates[:REVIEW_PER_VISIT]
@@ -450,6 +494,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             description_placeholders={
                 "count": str(len(sure)), "others": str(len(candidates) - len(sure)),
                 "sure": "\n".join(f"- {name}: {rec.text}" for name, rec in sure),
+                "not_found": self._not_found(),
             },
         )
 

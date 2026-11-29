@@ -217,6 +217,10 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   fixture is yet. On a real house, two facts alone (a bathroom that's only a sink, a laundry room with no sink) moved
   7 of a toilet's flushes back to its own bathroom and 14 kitchen faucet uses out of the laundry room.
 
+- **0.2.9.** What's not found yet is shown: on Configure's review (and when there's nothing to review), and **Teach a
+  fixture** in Configure's menu lists it first, then the kept fixtures; picking one waits for the water as
+  `flowprint.teach` does, and changes nothing in the settings.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

@@ -84,13 +84,14 @@
         "menu_options": {
           "review": "Review fixtures",
           "check_kept": "Check kept fixtures",
+          "teach": "Teach a fixture",
           "rooms": "Rooms and appliances",
           "leaks": "Leak alerts"
         }
       },
       "review": {
         "title": "Review fixtures",
-        "description": "Flowprint is sure about {count} of the fixtures it found:\n\n{sure}\n\nAccept them all, and then look at the other {others} one by one, or go through every one yourself.",
+        "description": "Flowprint is sure about {count} of the fixtures it found:\n\n{sure}\n\nAccept them all, and then look at the other {others} one by one, or go through every one yourself.{not_found}",
         "data": {
           "choice": "Next"
         }
@@ -165,6 +166,13 @@
           "sinks": "Sinks",
           "appliances": "Water appliances (dishwasher, washer, ice maker)"
         }
+      },
+      "teach": {
+        "title": "Teach a fixture",
+        "description": "Pick the fixture, then run it, and only it, within 2 minutes: Flowprint learns that use as it. One not found yet becomes a kept fixture. For an appliance, every fill in the next 90 minutes counts.",
+        "data": {
+          "fixture": "Fixture"
+        }
       }
     },
     "error": {
@@ -172,8 +180,11 @@
       "cant_do": "That can't be done with this fixture any more; skip it."
     },
     "abort": {
-      "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later.",
-      "kept_all_good": "Your kept fixtures look right: Flowprint has nothing new to say about them."
+      "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later.{not_found}",
+      "kept_all_good": "Your kept fixtures look right: Flowprint has nothing new to say about them.",
+      "teaching": "Flowprint is waiting: turn on **{what}** now, and nothing else. When it stops, Flowprint learns it (Running now shows it, and its Teach result is on Running now's last_taught).",
+      "teaching_appliance": "Flowprint is learning **{what}**: run it now. Every fill in the next 90 minutes counts as its.",
+      "nothing_to_teach": "There's nothing to teach yet: keep a fixture, or say what's in each room under Rooms and appliances."
     }
   },
   "selector": {
