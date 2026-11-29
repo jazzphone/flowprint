@@ -1,8 +1,15 @@
 {
   "domain": "flowprint",
   "name": "Flowprint",
-  "after_dependencies": ["recorder"],
-  "codeowners": ["@jazzphone"],
+  "after_dependencies": [
+    "recorder"
+  ],
+  "categories": [
+    "water.meters_leak_detection"
+  ],
+  "codeowners": [
+    "@jazzphone"
+  ],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/jazzphone/flowprint",
