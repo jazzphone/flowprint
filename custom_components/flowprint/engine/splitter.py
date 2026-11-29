@@ -83,6 +83,7 @@ class Splitter:
     def __init__(self) -> None:
         self._readings: list[Reading] = []
         self._before: Reading | None = None  # the reading before the run, for spreading its first report
+        self._seen = 0.0  # the sensor last reported (a change or the same value again)
 
     @property
     def running(self) -> bool:
@@ -92,10 +93,16 @@ class Splitter:
     def run_start(self) -> float | None:
         return self._readings[0].t if self._readings else None
 
+    def touch(self, t: float) -> None:
+        """The sensor reported its value again unchanged: still there, still flowing as it was."""
+        self._seen = max(self._seen, t)
+
     def feed(self, reading: Reading) -> Run | None:
         out = None
-        if self._readings and reading.t - self._readings[-1].t > LOST_S:
-            out = self._close(self._readings[-1].t + LOST_S, lost=True)
+        last = max(self._readings[-1].t, self._seen) if self._readings else 0.0
+        if self._readings and reading.t - last > LOST_S:
+            out = self._close(last + LOST_S, lost=True)
+        self._seen = max(self._seen, reading.t)
         if reading.flow is None:
             return self._close(reading.t, lost=True) if self._readings else out
         if reading.flow > 0:

@@ -116,10 +116,22 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   taken for the meter's ramp down and flattened to nothing. Now a ramp must fall, and a still lead-in of more than a few
   reports is kept as flow.
 
+- **2026-11-29, the integration built (0.1.0).** Setup in four screens (the flow sensor; rooms suggested from areas that
+  have water; appliances, a power sensor asking its watts; leak alerts and the history to learn from). Configure adds
+  the review: each candidate in turn with its uses, flow, rooms and the hints' suggestion, kept and named, split by
+  room, or put out of the way. Each kept fixture is a device (uses today, water today, last used); the Flowprint device
+  has the five leak sensors, the last use, water today, fixtures to review and a button to clear the alerts. Events
+  `flowprint_use` and `flowprint_leak`; actions for every correction and `get_fixtures` for a review elsewhere (Mantel).
+  The history is read from the recorder once, at setup. The icon is in `brand/` (Home Assistant 2026 reads a custom
+  integration's own icon there); its source is `docs/icon.svg`. Tested in Home Assistant's own test harness
+  (`tests_ha/`, 13 tests) and on GitHub (hassfest, HACS, both test suites).
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
   settling ramp. No real household's readings are committed.
+- `tests_ha/` runs the integration in Home Assistant's test harness (`pip install pytest-homeassistant-custom-component`,
+  then `python -m pytest -c tests_ha/pytest.ini tests_ha`).
 - `tools/replay.py` runs the engine over a Home Assistant history export (the REST API's
   `/api/history/period/...?minimal_response&no_attributes` or the recorder) and prints what it found. Real exports stay
   in `local/`, which git ignores.

@@ -1,0 +1,31 @@
+{
+  "entity": {
+    "sensor": {
+      "water_today": {"default": "mdi:water"},
+      "last_used": {"default": "mdi:clock-outline"}
+    },
+    "binary_sensor": {
+      "leak_continuous": {"default": "mdi:water-alert"},
+      "leak_low_flow": {"default": "mdi:water-outline"},
+      "leak_too_long": {"default": "mdi:timer-alert-outline"},
+      "leak_refills": {"default": "mdi:toilet"},
+      "leak_unusual": {"default": "mdi:weather-night"}
+    },
+    "button": {
+      "clear_leaks": {"default": "mdi:water-check"}
+    }
+  },
+  "services": {
+    "rename_fixture": {"service": "mdi:rename"},
+    "set_kind": {"service": "mdi:shape-outline"},
+    "keep_fixture": {"service": "mdi:check"},
+    "ignore_fixture": {"service": "mdi:eye-off"},
+    "merge_fixtures": {"service": "mdi:merge"},
+    "split_fixture": {"service": "mdi:call-split"},
+    "split_by_room": {"service": "mdi:floor-plan"},
+    "relabel_use": {"service": "mdi:tag-arrow-right"},
+    "regroup": {"service": "mdi:refresh"},
+    "clear_leaks": {"service": "mdi:water-check"},
+    "get_fixtures": {"service": "mdi:format-list-bulleted"}
+  }
+}

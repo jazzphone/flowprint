@@ -1,0 +1,224 @@
+"""Flowprint in a running Home Assistant: setup, uses, kept fixtures, services, the review and a leak."""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+
+import pytest
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, async_fire_time_changed
+
+from custom_components.flowprint.const import DOMAIN, EVENT_USE
+from custom_components.flowprint.engine import GPM, Book, Use
+from custom_components.flowprint.entity import find_device
+
+FLOW = "sensor.water_flow"
+ENTRY_ID = "fp_test_entry"
+FLOW_ATTRS = {"unit_of_measurement": "gal/min", "device_class": "volume_flow_rate"}
+
+
+def set_flow(hass: HomeAssistant, gpm: float) -> None:
+    hass.states.async_set(FLOW, str(gpm), FLOW_ATTRS)
+
+
+def book_with(kept: bool, n: int = 30) -> dict:
+    """A stored book with n flushes from the last days: one fixture, named Hall Toilet if kept."""
+    book = Book()
+    now = dt_util.utcnow().timestamp()
+    rng = random.Random(1)
+    for i in range(n):
+        flow = 3.0 * GPM * rng.uniform(0.96, 1.04)
+        start = now - 86400 * 3 + i * 3600 * 2
+        dur = 32 * rng.uniform(0.92, 1.08)
+        book.add(Use(start=start, end=start + dur, flow=flow, peak=flow, volume=flow * dur / 60))
+    book.regroup()
+    (fx,) = book.fixtures.values()
+    if kept:
+        book.rename(fx.id, "Hall Toilet")
+    return {"version": 1, "minor_version": 1, "key": f"{DOMAIN}.{ENTRY_ID}",
+            "data": {"book": book.to_dict(), "history_done": True}}
+
+
+async def setup(hass: HomeAssistant, hass_storage=None, stored=None, options=None) -> MockConfigEntry:
+    hass.config.units = US_CUSTOMARY_SYSTEM  # the house's units: gallons
+    set_flow(hass, 0.0)
+    if stored is not None:
+        hass_storage[f"{DOMAIN}.{ENTRY_ID}"] = stored
+    entry = MockConfigEntry(domain=DOMAIN, entry_id=ENTRY_ID, title="Flowprint", data={"flow_sensor": FLOW},
+                            options=options or {"rooms": [], "appliances": [], "history_days": 0})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def flush(hass: HomeAssistant, freezer, gpm: float = 3.0, secs: int = 32) -> None:
+    """A flush as a Droplet draws it: up, a plateau, a fast drop, the meter's ramp, zero."""
+    rng = random.Random(secs)
+    for value in [1.4, gpm * 0.9] + [gpm * rng.uniform(0.97, 1.03) for _ in range(secs // 4)]:
+        set_flow(hass, round(value, 3))
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    for value in (0.6, 0.45, 0.32, 0.2, 0.1, 0.04):
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=8))
+        await hass.async_block_till_done()
+    set_flow(hass, 0.0)
+    await hass.async_block_till_done()
+
+
+# --- setup -----------------------------------------------------------------------------------------------------------
+
+
+async def test_setup_takes_a_flow_sensor_and_the_defaults(hass: HomeAssistant) -> None:
+    set_flow(hass, 0.0)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"flow_sensor": FLOW})
+    assert result["step_id"] == "rooms"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "appliances"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "leaks"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"quiet_from": 0, "quiet_to": 5, "continuous_minutes": 60, "history_days": 0},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {"flow_sensor": FLOW}
+    assert result["options"]["continuous_minutes"] == 60 and result["options"]["rooms"] == []
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.flowprint_last_use") is not None
+
+
+async def test_setup_refuses_a_sensor_that_isnt_a_flow(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.power", "12", {"unit_of_measurement": "W"})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"flow_sensor": "sensor.power"})
+    assert result["errors"] == {"flow_sensor": "not_flow"}
+
+
+async def test_a_power_appliance_asks_for_its_threshold(hass: HomeAssistant) -> None:
+    set_flow(hass, 0.0)
+    hass.states.async_set("sensor.washer_power", "3.2", {"unit_of_measurement": "W", "device_class": "power",
+                                                         "friendly_name": "Washer power"})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"flow_sensor": FLOW})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"appliances": ["sensor.washer_power"]})
+    assert result["step_id"] == "appliance" and result["description_placeholders"]["now"] == "3.2 W"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"name": "Washer", "on_above": 40})
+    assert result["step_id"] == "leaks"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"quiet_from": 0, "quiet_to": 5, "continuous_minutes": 60, "history_days": 0},
+    )
+    (washer,) = result["options"]["appliances"]
+    assert washer == {"entity_id": "sensor.washer_power", "name": "Washer", "on_above": 40.0, "within_s": 600.0}
+
+
+# --- running ---------------------------------------------------------------------------------------------------------
+
+
+async def test_a_flush_becomes_a_use(hass: HomeAssistant, freezer) -> None:
+    events = async_capture_events(hass, EVENT_USE)
+    await setup(hass)
+    await flush(hass, freezer)
+    assert len(events) == 1
+    assert 25 <= events[0].data["duration_s"] <= 40
+    assert hass.states.get("sensor.flowprint_last_use").state == "Unsorted"
+    water = float(hass.states.get("sensor.flowprint_water_today").state)
+    assert 1.2 < water < 2.6  # gallons: Home Assistant shows the US unit system's
+
+
+async def test_a_kept_fixture_is_a_device_whose_uses_count(hass: HomeAssistant, hass_storage, freezer) -> None:
+    await setup(hass, hass_storage, book_with(kept=True))
+    uses = hass.states.get("sensor.hall_toilet_uses_today")
+    assert uses is not None
+    before = int(uses.state)
+    await flush(hass, freezer)
+    assert int(hass.states.get("sensor.hall_toilet_uses_today").state) == before + 1
+    assert hass.states.get("sensor.flowprint_last_use").state == "Hall Toilet"
+    device = find_device(dr.async_get(hass), (DOMAIN, f"{ENTRY_ID}_f1"), ENTRY_ID)
+    assert device is not None and device.name == "Hall Toilet" and device.model == "Toilet"
+
+
+async def test_get_fixtures_and_rename(hass: HomeAssistant, hass_storage) -> None:
+    await setup(hass, hass_storage, book_with(kept=False))
+    report = await hass.services.async_call(DOMAIN, "get_fixtures", {}, blocking=True, return_response=True)
+    (fx,) = report["fixtures"]
+    assert fx["kind"] == "toilet" and not fx["kept"] and fx["uses"] == 30
+    assert hass.states.get("sensor.flowprint_fixtures_to_review").state == "1"
+    await hass.services.async_call(DOMAIN, "rename_fixture", {"fixture_id": fx["id"], "name": "Hall Toilet"},
+                                   blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_toilet_uses_today") is not None
+    assert hass.states.get("sensor.flowprint_fixtures_to_review").state == "0"
+
+
+async def test_a_bad_correction_says_why(hass: HomeAssistant, hass_storage) -> None:
+    from homeassistant.exceptions import ServiceValidationError
+
+    await setup(hass, hass_storage, book_with(kept=False))
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "split_by_room", {"fixture_id": "f1"}, blocking=True)
+
+
+async def test_the_review_names_a_candidate(hass: HomeAssistant, hass_storage) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=False))
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "review"})
+    assert result["step_id"] == "review"
+    assert result["description_placeholders"]["position"] == "1 of 1"
+    assert "gal/min" in result["description_placeholders"]["flow"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"choice": "keep", "name": "Kids' Toilet", "kind": "toilet"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.kids_toilet_uses_today") is not None
+
+
+async def test_the_review_says_when_theres_nothing_yet(hass: HomeAssistant) -> None:
+    entry = await setup(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "review"})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "nothing_to_review"
+
+
+async def test_water_that_never_stops_turns_on_continuous_flow(hass: HomeAssistant, freezer) -> None:
+    await setup(hass, options={"rooms": [], "appliances": [], "history_days": 0, "continuous_minutes": 30})
+    sensor = "binary_sensor.flowprint_continuous_flow"
+    for i in range(70):  # 35 minutes at about 2 gal/min, a reading every 30 s
+        set_flow(hass, round(2.0 + 0.01 * (i % 5), 3))
+        freezer.tick(dt.timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    state = hass.states.get(sensor)
+    assert state.state == "on" and "without stopping" in state.attributes["details"]
+    set_flow(hass, 0.0)
+    freezer.tick(dt.timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor).state == "off"
+
+
+async def test_it_unloads_and_keeps_its_book(hass: HomeAssistant, hass_storage, freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    await flush(hass, freezer)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    stored = hass_storage[f"{DOMAIN}.{ENTRY_ID}"]["data"]["book"]
+    assert len(stored["records"]) == 31
+
+
+
+async def test_it_has_its_own_icon(hass: HomeAssistant) -> None:
+    from homeassistant.loader import async_get_integration
+
+    integration = await async_get_integration(hass, DOMAIN)
+    assert integration.has_branding

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="water" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#64D2FF"/>
+      <stop offset="0.55" stop-color="#2E9BFF"/>
+      <stop offset="1" stop-color="#0A60E0"/>
+    </linearGradient>
+    <clipPath id="drop">
+      <path d="M256 22 C256 22 84 214 84 326 A172 172 0 0 0 428 326 C428 214 256 22 256 22 Z"/>
+    </clipPath>
+  </defs>
+  <path d="M256 22 C256 22 84 214 84 326 A172 172 0 0 0 428 326 C428 214 256 22 256 22 Z" fill="url(#water)"/>
+  <g clip-path="url(#drop)" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" opacity="0.96">
+    <!-- fingerprint ridges: rings around the drop's heart, each broken in its own place -->
+    <path d="M256 300 m0 -30 a30 30 0 1 1 -29.5 35"/>
+    <path d="M226 236 A78 78 0 1 1 182 352"/>
+    <path d="M178 290 A78 78 0 0 1 200 248"/>
+    <path d="M176 202 A126 126 0 0 1 382 300"/>
+    <path d="M382 336 A126 126 0 0 1 150 380"/>
+    <path d="M131 318 A126 126 0 0 1 146 238"/>
+  </g>
+</svg>

@@ -440,6 +440,12 @@ class Book:
             raise FixtureError(f"no fixture {fid}")
         return fx
 
+    def room_shares(self, fid: str) -> list[tuple[str, float]]:
+        """The rooms a fixture's uses are credited to, and each one's share of its uses, biggest first."""
+        members = self.uses_of(fid)
+        return [(room, share) for room, (_, share) in
+                sorted(_shares(self._credited_rooms(members), len(members)).items(), key=lambda kv: -kv[1][0])]
+
     def _credited_rooms(self, members: list[Record]) -> dict[str, str]:
         """The room each of a fixture's uses is credited to (uses credited to none are left out)."""
         if not members:

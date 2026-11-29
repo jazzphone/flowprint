@@ -147,6 +147,15 @@ def test_a_sensor_silent_too_long_ends_the_run_as_lost():
     assert run is not None and run.lost and run.end == LOST_S
 
 
+def test_the_same_value_reported_again_keeps_a_steady_run_from_looking_lost():
+    sp = Splitter()
+    sp.feed(Reading(0.0, 5.0))
+    for t in range(300, 3000, 300):
+        sp.touch(float(t))
+    run = sp.feed(Reading(3000.0, 0.0))
+    assert run is not None and not run.lost and run.end == 3000.0
+
+
 def test_split_takes_one_runs_readings():
     rs = traces.meter([(0, 30, 12.0)])
     run = split(rs[1:-1], rs[-1].t)

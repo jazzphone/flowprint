@@ -1,0 +1,322 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Your water meter",
+        "description": "Flowprint watches one whole-house flow sensor and works out which fixture used the water: a toilet, a shower, a faucet, the washer. It also watches for leaks.\n\nPick the sensor that reports how fast water is flowing right now (gallons or liters per minute). It needs to update every few seconds while water runs; a Hydrific Droplet does.",
+        "data": {
+          "flow_sensor": "Flow rate sensor"
+        },
+        "data_description": {
+          "flow_sensor": "Not the total: the flow right now."
+        }
+      },
+      "rooms": {
+        "title": "Where water gets used",
+        "description": "Motion, occupancy and door sensors and lights tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same apart, and names fixtures by their room.\n\nFlowprint has picked the ones in areas that sound like bathrooms, kitchens and laundry rooms. Each sensor's room is its area, so put them in areas first. You can skip this and add them later.",
+        "data": {
+          "rooms": "Room sensors"
+        }
+      },
+      "appliances": {
+        "title": "Machines that use water",
+        "description": "A washer, dishwasher or ice maker fills on its own. A sensor that says it's running (a running sensor, or the power it draws) lets Flowprint recognize its fills, and keeps them from looking like a leak at night. You can skip this.",
+        "data": {
+          "appliances": "Appliance sensors"
+        }
+      },
+      "appliance": {
+        "title": "Power for {entity}",
+        "description": "{entity} reads {now} now. Above how many watts is the machine running? Pick a little above what it draws when it's off.",
+        "data": {
+          "name": "Name",
+          "on_above": "Running above"
+        }
+      },
+      "leaks": {
+        "title": "Leak alerts",
+        "description": "Flowprint turns its leak sensors on for water that never stops, a trickle that never stops, water that runs longer than anything in the house does at that flow, the same small refill again and again with no one around (a toilet leaking into its bowl), and big uses in the quiet hours or while you're away.",
+        "data": {
+          "quiet_from": "Quiet hours start (hour)",
+          "quiet_to": "Quiet hours end (hour)",
+          "away_entity": "Away when",
+          "continuous_minutes": "Water that never stops, after",
+          "valve": "Shut-off valve",
+          "close_valve": "Close the valve when a leak is certain",
+          "history_days": "Learn from the past"
+        },
+        "data_description": {
+          "away_entity": "Optional. A zone (away when no one is in it), an alarm panel (away when armed away or vacation), or a toggle (away when on).",
+          "continuous_minutes": "Water that hasn't stopped this long turns on Continuous flow. Twice this long, it's certain.",
+          "valve": "Optional. A valve or switch on your main water line.",
+          "close_valve": "Only when water hasn't stopped for twice the time above. Leave it off until you trust the alerts.",
+          "history_days": "Days of the recorder's history to learn from now, so fixtures show up today instead of in a week. 0 to start fresh."
+        }
+      }
+    },
+    "error": {
+      "no_state": "That sensor has no state yet.",
+      "not_flow": "That sensor's unit isn't a flow rate (like gal/min or L/min)."
+    },
+    "abort": {
+      "single_instance_allowed": "Flowprint is already set up. Open it and press Configure to change it."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Flowprint",
+        "menu_options": {
+          "review": "Review fixtures",
+          "rooms": "Rooms and appliances",
+          "leaks": "Leak alerts"
+        }
+      },
+      "review": {
+        "title": "{position}: {name}",
+        "description": "About {uses} uses a day, typically {flow} for {took}, {each} each: {share} of your water.\n\nRooms: {rooms}.\n\n{suggestion}\n\nKeep it and give it a name, and Flowprint adds it as a device with its uses and water today. Not a fixture puts its uses out of the way. Skip leaves it for later.",
+        "data": {
+          "choice": "This is",
+          "name": "Name",
+          "kind": "Kind"
+        }
+      },
+      "rooms": {
+        "title": "Where water gets used",
+        "description": "Motion, occupancy and door sensors and lights tell Flowprint which room was busy when water ran. Each sensor's room is its area.",
+        "data": {
+          "rooms": "Room sensors"
+        }
+      },
+      "appliances": {
+        "title": "Machines that use water",
+        "description": "Sensors that say a washer, dishwasher or other machine is running: a running sensor, or the power it draws.",
+        "data": {
+          "appliances": "Appliance sensors"
+        }
+      },
+      "appliance": {
+        "title": "Power for {entity}",
+        "description": "{entity} reads {now} now. Above how many watts is the machine running? Pick a little above what it draws when it's off.",
+        "data": {
+          "name": "Name",
+          "on_above": "Running above"
+        }
+      },
+      "leaks": {
+        "title": "Leak alerts",
+        "description": "When Flowprint's leak sensors turn on.",
+        "data": {
+          "quiet_from": "Quiet hours start (hour)",
+          "quiet_to": "Quiet hours end (hour)",
+          "away_entity": "Away when",
+          "continuous_minutes": "Water that never stops, after",
+          "valve": "Shut-off valve",
+          "close_valve": "Close the valve when a leak is certain"
+        },
+        "data_description": {
+          "away_entity": "Optional. A zone (away when no one is in it), an alarm panel (away when armed away or vacation), or a toggle (away when on).",
+          "continuous_minutes": "Water that hasn't stopped this long turns on Continuous flow. Twice this long, it's certain.",
+          "valve": "Optional. A valve or switch on your main water line.",
+          "close_valve": "Only when water hasn't stopped for twice the time above."
+        }
+      }
+    },
+    "error": {
+      "name_taken": "Another fixture already has that name.",
+      "cant_split": "Its uses don't come from two rooms often enough to split."
+    },
+    "abort": {
+      "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later."
+    }
+  },
+  "selector": {
+    "review_choice": {
+      "options": {
+        "keep": "A fixture: keep it",
+        "split_rooms": "One per room: split it by room",
+        "not_fixture": "Not a fixture",
+        "skip": "Not sure: skip it"
+      }
+    },
+    "kind": {
+      "options": {
+        "toilet": "Toilet",
+        "shower": "Shower",
+        "bath": "Bath",
+        "faucet": "Faucet",
+        "appliance": "Appliance",
+        "irrigation": "Irrigation",
+        "small": "Small use (ice maker, dispenser)",
+        "other": "Other"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_use": {
+        "name": "Last use"
+      },
+      "water_today": {
+        "name": "Water today"
+      },
+      "to_review": {
+        "name": "Fixtures to review"
+      },
+      "uses_today": {
+        "name": "Uses today"
+      },
+      "last_used": {
+        "name": "Last used"
+      }
+    },
+    "binary_sensor": {
+      "leak_continuous": {
+        "name": "Continuous flow"
+      },
+      "leak_low_flow": {
+        "name": "Trickle"
+      },
+      "leak_too_long": {
+        "name": "Running too long"
+      },
+      "leak_refills": {
+        "name": "Repeated refills"
+      },
+      "leak_unusual": {
+        "name": "Unusual use"
+      }
+    },
+    "button": {
+      "clear_leaks": {
+        "name": "Clear leak alerts"
+      }
+    }
+  },
+  "services": {
+    "rename_fixture": {
+      "name": "Rename a fixture",
+      "description": "Names a fixture, which keeps it: Flowprint adds it as a device and keeps its uses with it.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id, like f3 (from Get fixtures)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Its new name."
+        }
+      }
+    },
+    "set_kind": {
+      "name": "Set a fixture's kind",
+      "description": "Says what kind of fixture it is.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "toilet, shower, bath, faucet, appliance, irrigation, small or other."
+        }
+      }
+    },
+    "keep_fixture": {
+      "name": "Keep a fixture",
+      "description": "Keeps a fixture under the name it has.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        }
+      }
+    },
+    "ignore_fixture": {
+      "name": "Ignore a fixture",
+      "description": "Says a fixture isn't one: its uses stay with it, out of the way.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        },
+        "ignored": {
+          "name": "Ignored",
+          "description": "Off to stop ignoring it."
+        }
+      }
+    },
+    "merge_fixtures": {
+      "name": "Merge fixtures",
+      "description": "Two fixtures are one: the other's uses go to the first, which is kept.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The one to keep."
+        },
+        "other_fixture_id": {
+          "name": "Other fixture",
+          "description": "The one merged into it."
+        }
+      }
+    },
+    "split_fixture": {
+      "name": "Split a fixture",
+      "description": "One fixture is really several: its uses are grouped again more finely.",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        }
+      }
+    },
+    "split_by_room": {
+      "name": "Split a fixture by room",
+      "description": "One fixture per room its uses come from, named for the room (two toilets that look the same).",
+      "fields": {
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture's id."
+        }
+      }
+    },
+    "relabel_use": {
+      "name": "Move a use",
+      "description": "Puts one use with a fixture, or with none, and keeps it there.",
+      "fields": {
+        "use_id": {
+          "name": "Use",
+          "description": "The use's id (from the Last use sensor or Get fixtures)."
+        },
+        "fixture_id": {
+          "name": "Fixture",
+          "description": "The fixture it belongs to. Leave empty for none."
+        }
+      }
+    },
+    "regroup": {
+      "name": "Regroup",
+      "description": "Groups the uses into fixtures again now, instead of tonight."
+    },
+    "clear_leaks": {
+      "name": "Clear leak alerts",
+      "description": "Turns the leak sensors off until their check turns them on again.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "Only this one: continuous, low_flow, too_long, refills or unusual."
+        }
+      }
+    },
+    "get_fixtures": {
+      "name": "Get fixtures",
+      "description": "Every fixture Flowprint knows, kept or not, with its typical use, rooms, suggestions and recent uses.",
+      "fields": {
+        "recent": {
+          "name": "Recent uses",
+          "description": "How many of each fixture's recent uses to include."
+        }
+      }
+    }
+  }
+}

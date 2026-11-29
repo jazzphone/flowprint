@@ -1,0 +1,174 @@
+"""Sensors: each kept fixture's uses and water today and when it was last used; the last use; what to review."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.const import UnitOfVolume
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
+
+from . import FlowprintConfigEntry
+from .const import DOMAIN, REVIEW_SHARE, REVIEW_USES, SIGNAL_FIXTURES
+from .engine.fixtures import KIND_NAMES
+from .entity import FixtureEntity, FlowprintEntity, find_device
+
+FIXTURE_KEYS = ("uses_today", "water_today", "last_used")
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: FlowprintConfigEntry, add: AddConfigEntryEntitiesCallback
+) -> None:
+    fp = entry.runtime_data
+    add([LastUse(fp), WaterToday(fp), ToReview(fp)])
+    have: set[str] = set()
+
+    @callback
+    def fixtures_changed() -> None:
+        kept = {f.id for f in fp.kept()}
+        new = kept - have
+        if new:
+            add([e for fid in sorted(new) for e in (UsesToday(fp, fid), FixtureWaterToday(fp, fid),
+                                                   LastUsed(fp, fid))])
+            have.update(new)
+        devices = dr.async_get(hass)
+        for fid in kept:  # a renamed fixture renames its device (unless a person named the device in HA)
+            fx = fp.book.fixtures[fid]
+            device = find_device(devices, (DOMAIN, f"{entry.entry_id}_{fid}"), entry.entry_id)
+            if device and (device.name != fx.name or device.model != KIND_NAMES.get(fx.kind)):
+                devices.async_update_device(device.id, name=fx.name, model=KIND_NAMES.get(fx.kind, "Fixture"))
+        gone = {fid for fid in have if fid not in fp.book.fixtures}
+        if gone:  # merged away: its entities and device go
+            ents = er.async_get(hass)
+            for fid in gone:
+                for key in FIXTURE_KEYS:
+                    if eid := ents.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{fid}_{key}"):
+                        ents.async_remove(eid)
+                if device := find_device(devices, (DOMAIN, f"{entry.entry_id}_{fid}"), entry.entry_id):
+                    devices.async_remove_device(device.id)
+            have.difference_update(gone)
+
+    fixtures_changed()
+    entry.async_on_unload(async_dispatcher_connect(hass, f"{SIGNAL_FIXTURES}_{entry.entry_id}", fixtures_changed))
+
+
+class LastUse(FlowprintEntity, SensorEntity):
+    _attr_translation_key = "last_use"
+    _attr_icon = "mdi:water-check"
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "last_use")
+
+    @property
+    def native_value(self) -> str | None:
+        rec = self.fp.last_use
+        if rec is None:
+            return None
+        fx = self.fp.book.fixtures.get(rec.fixture) if rec.fixture else None
+        return fx.name if fx else "Unsorted"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        rec = self.fp.last_use
+        if rec is None:
+            return {}
+        return {
+            "use_id": rec.id, "fixture_id": rec.fixture, "started": dt_util.utc_from_timestamp(rec.start).isoformat(),
+            "duration_s": round(rec.duration), "flow_lpm": round(rec.flow, 2), "volume_l": round(rec.volume, 2),
+            "room": rec.context.get("room"),
+        }
+
+
+class WaterToday(FlowprintEntity, SensorEntity):
+    """All the water today, as the uses add it up (the meter's own total, split into uses)."""
+
+    _attr_translation_key = "water_today"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "water_today")
+
+    @property
+    def native_value(self) -> float:
+        since = self.fp.today_start()
+        return round(sum(r.volume for r in self.fp.book.records if r.start >= since), 2)
+
+
+class ToReview(FlowprintEntity, SensorEntity):
+    """How many fixtures Flowprint found that no one has named yet (Settings → Flowprint → Configure → Review)."""
+
+    _attr_translation_key = "to_review"
+    _attr_icon = "mdi:clipboard-check-outline"
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "to_review")
+
+    def _candidates(self) -> list:
+        book = self.fp.book
+        total = sum(r.volume for r in book.records) or 1.0
+        out = []
+        for f in book.fixtures.values():
+            if f.confirmed or f.ignored:
+                continue
+            rs = book.uses_of(f.id)
+            if sum(r.volume for r in rs) / total >= REVIEW_SHARE or len(rs) >= REVIEW_USES:
+                out.append(f.name)
+        return out
+
+    @property
+    def native_value(self) -> int:
+        return len(self._candidates())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"fixtures": self._candidates(), "history": self.fp.history_status,
+                "kept": [f.name for f in self.fp.kept()]}
+
+
+class UsesToday(FixtureEntity, SensorEntity):
+    _attr_translation_key = "uses_today"
+    _attr_icon = "mdi:counter"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, fp, fid) -> None:
+        super().__init__(fp, fid, "uses_today")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.fp.book.uses_of(self.fid, self.fp.today_start()))
+
+
+class FixtureWaterToday(FixtureEntity, SensorEntity):
+    _attr_translation_key = "water_today"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, fp, fid) -> None:
+        super().__init__(fp, fid, "water_today")
+
+    @property
+    def native_value(self) -> float:
+        return round(sum(r.volume for r in self.fp.book.uses_of(self.fid, self.fp.today_start())), 2)
+
+
+class LastUsed(FixtureEntity, SensorEntity):
+    _attr_translation_key = "last_used"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, fp, fid) -> None:
+        super().__init__(fp, fid, "last_used")
+
+    @property
+    def native_value(self):
+        rs = self.fp.book.uses_of(self.fid)
+        return dt_util.utc_from_timestamp(max(r.start for r in rs)) if rs else None

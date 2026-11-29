@@ -1,0 +1,15 @@
+{
+  "domain": "flowprint",
+  "name": "Flowprint",
+  "after_dependencies": ["recorder"],
+  "codeowners": ["@jazzphone"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/jazzphone/flowprint",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/jazzphone/flowprint/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

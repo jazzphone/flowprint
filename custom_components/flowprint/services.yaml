@@ -1,0 +1,84 @@
+rename_fixture:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+    name:
+      required: true
+      selector:
+        text:
+set_kind:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+    kind:
+      required: true
+      selector:
+        select:
+          translation_key: kind
+          options: [toilet, shower, bath, faucet, appliance, irrigation, small, other]
+keep_fixture:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+ignore_fixture:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+    ignored:
+      default: true
+      selector:
+        boolean:
+merge_fixtures:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+    other_fixture_id:
+      required: true
+      selector:
+        text:
+split_fixture:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+split_by_room:
+  fields:
+    fixture_id:
+      required: true
+      selector:
+        text:
+relabel_use:
+  fields:
+    use_id:
+      required: true
+      selector:
+        text:
+    fixture_id:
+      selector:
+        text:
+regroup:
+clear_leaks:
+  fields:
+    kind:
+      selector:
+        select:
+          options: [continuous, low_flow, too_long, refills, unusual]
+get_fixtures:
+  fields:
+    recent:
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 100

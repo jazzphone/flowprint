@@ -1,0 +1,172 @@
+"""Flowprint: which fixture used the water, and is anything leaking, from one flow meter."""
+
+from __future__ import annotations
+
+import statistics
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN, LEAK_KINDS
+from .core import Flowprint
+from .engine import KINDS, FixtureError
+
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type FlowprintConfigEntry = ConfigEntry[Flowprint]
+
+FIXTURE = vol.Schema({vol.Required("fixture_id"): cv.string})
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    _register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) -> bool:
+    fp = Flowprint(hass, entry)
+    await fp.async_start()
+    entry.runtime_data = fp
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) -> bool:
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if ok:
+        await entry.runtime_data.async_stop()
+    return ok
+
+
+async def _options_changed(hass: HomeAssistant, entry: FlowprintConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _runtime(hass: HomeAssistant) -> Flowprint:
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        if isinstance(fp := getattr(entry, "runtime_data", None), Flowprint):
+            return fp
+    raise HomeAssistantError("Flowprint isn't set up")
+
+
+def _register_services(hass: HomeAssistant) -> None:
+    def correction(fn):
+        async def handle(call: ServiceCall) -> None:
+            fp = _runtime(hass)
+            try:
+                fn(fp, call.data)
+            except FixtureError as err:
+                raise ServiceValidationError(str(err)) from err
+            fp.save()
+            fp.changed(fixtures=True)
+
+        return handle
+
+    hass.services.async_register(
+        DOMAIN, "rename_fixture",
+        correction(lambda fp, d: fp.book.rename(d["fixture_id"], d["name"])),
+        vol.Schema({vol.Required("fixture_id"): cv.string, vol.Required("name"): cv.string}),
+    )
+    hass.services.async_register(
+        DOMAIN, "set_kind",
+        correction(lambda fp, d: fp.book.set_kind(d["fixture_id"], d["kind"])),
+        vol.Schema({vol.Required("fixture_id"): cv.string, vol.Required("kind"): vol.In(KINDS)}),
+    )
+    hass.services.async_register(DOMAIN, "keep_fixture", correction(lambda fp, d: fp.book.confirm(d["fixture_id"])),
+                                 FIXTURE)
+    hass.services.async_register(
+        DOMAIN, "ignore_fixture",
+        correction(lambda fp, d: fp.book.ignore(d["fixture_id"], d.get("ignored", True))),
+        vol.Schema({vol.Required("fixture_id"): cv.string, vol.Optional("ignored", default=True): cv.boolean}),
+    )
+    hass.services.async_register(
+        DOMAIN, "merge_fixtures",
+        correction(lambda fp, d: fp.book.merge(d["fixture_id"], d["other_fixture_id"])),
+        vol.Schema({vol.Required("fixture_id"): cv.string, vol.Required("other_fixture_id"): cv.string}),
+    )
+    hass.services.async_register(DOMAIN, "split_fixture", correction(lambda fp, d: fp.book.split(d["fixture_id"])),
+                                 FIXTURE)
+    hass.services.async_register(DOMAIN, "split_by_room",
+                                 correction(lambda fp, d: fp.book.split_by_room(d["fixture_id"])), FIXTURE)
+    hass.services.async_register(
+        DOMAIN, "relabel_use",
+        correction(lambda fp, d: fp.book.relabel(d["use_id"], d.get("fixture_id"))),
+        vol.Schema({vol.Required("use_id"): cv.string, vol.Optional("fixture_id"): vol.Any(cv.string, None)}),
+    )
+
+    async def regroup(call: ServiceCall) -> None:
+        _runtime(hass).regroup()
+
+    async def clear_leaks(call: ServiceCall) -> None:
+        fp = _runtime(hass)
+        kind = call.data.get("kind")
+        for k in [kind] if kind else list(fp.leaks.active):
+            fp.leaks.clear(k)
+        fp.changed()
+
+    async def get_fixtures(call: ServiceCall) -> ServiceResponse:
+        return fixtures_report(_runtime(hass), call.data.get("recent", 5))
+
+    hass.services.async_register(DOMAIN, "regroup", regroup)
+    hass.services.async_register(DOMAIN, "clear_leaks", clear_leaks,
+                                 vol.Schema({vol.Optional("kind"): vol.In(LEAK_KINDS)}))
+    hass.services.async_register(
+        DOMAIN, "get_fixtures", get_fixtures,
+        vol.Schema({vol.Optional("recent", default=5): vol.All(int, vol.Range(min=0, max=100))}),
+        supports_response=SupportsResponse.ONLY,
+    )
+
+
+def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
+    """Everything a review needs, in liters, L/min and seconds."""
+    book = fp.book
+    records = book.records
+    total = sum(r.volume for r in records) or 1.0
+    days = max(1.0, (max(r.start for r in records) - min(r.start for r in records)) / 86400) if records else 1.0
+    today = fp.today_start()
+
+    def use(r) -> dict[str, Any]:
+        return {"id": r.id, "start": dt_util.utc_from_timestamp(r.start).isoformat(), "duration_s": round(r.duration),
+                "flow_lpm": round(r.flow, 2), "volume_l": round(r.volume, 2), "room": r.context.get("room"),
+                "pinned": r.pinned}
+
+    out = []
+    for f in book.fixtures.values():
+        rs = sorted(book.uses_of(f.id), key=lambda r: r.start)
+        vol_ = sum(r.volume for r in rs)
+        out.append({
+            "id": f.id, "name": f.name, "kind": f.kind, "kept": f.confirmed and not f.ignored, "ignored": f.ignored,
+            "uses": len(rs), "uses_per_day": round(len(rs) / days, 1),
+            "uses_today": sum(1 for r in rs if r.start >= today),
+            "volume_today_l": round(sum(r.volume for r in rs if r.start >= today), 1),
+            "flow_lpm": round(statistics.median(r.flow for r in rs), 2) if rs else None,
+            "duration_s": round(statistics.median(r.duration for r in rs)) if rs else None,
+            "volume_l": round(statistics.median(r.volume for r in rs), 2) if rs else None,
+            "total_l": round(vol_, 1), "share": round(vol_ / total, 4),
+            "rooms": [{"room": room, "share": round(share, 3)} for room, share in book.room_shares(f.id)],
+            "suggestions": [
+                {"action": s.action, "text": s.text, "name": s.name, "room": s.room, "entity_id": s.entity_id}
+                for s in book.suggestions(f.id, fp.hints)
+            ],
+            "recent": [use(r) for r in rs[-recent:]] if recent else [],
+        })
+    out.sort(key=lambda f: -f["total_l"])
+    left = sorted(book.unsorted(), key=lambda r: r.start)
+    return {
+        "fixtures": out,
+        "unsorted": {"uses": len(left), "total_l": round(sum(r.volume for r in left), 1),
+                     "recent": [use(r) for r in left[-recent:]] if recent else []},
+        "days": round(days, 1),
+        "history": fp.history_status,
+        "leaks": [{"kind": a.kind, "text": a.text, "since": dt_util.utc_from_timestamp(a.since).isoformat(),
+                   "certain": a.certain, "fixture_id": a.fixture} for a in fp.leaks.active.values()],
+    }

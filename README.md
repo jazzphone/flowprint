@@ -1,58 +1,190 @@
+<p align="center"><img src="custom_components/flowprint/brand/icon@2x.png" width="128" alt="Flowprint"></p>
+
 # Flowprint
 
 **Which fixture used the water, and is anything leaking: from one flow meter, in Home Assistant, all local.**
 
-Every fixture leaves a flow fingerprint. A toilet refills at about 3 gal/min for half a minute. A shower runs at about
-2 gal/min for minutes. A faucet runs below that, briefly. A washing machine fills the same amount again and again. An
-ice maker sips on a schedule. Flowprint watches a whole-house flow-rate sensor, splits the flow into separate uses
-(including ones that overlap), groups the uses that look alike into fixtures you name, and watches for leaks.
+Every fixture leaves a flow fingerprint. A toilet refills at about 3 gallons a minute for half a minute. A shower runs
+at about 2 gallons a minute for minutes. A faucet runs below that, briefly. A washer fills the same amount again and
+again. Flowprint watches your whole-house flow sensor, splits the flow into separate uses (even ones that overlap,
+like a flush while a faucet runs), groups the uses that look alike into fixtures you name, and watches for leaks.
 
-> **Status: building.** Nothing to install yet. The engine splits flow into uses, groups them into fixtures, tells
-> look-alikes apart with room and appliance sensors, and watches for leaks (see [the plan](docs/PLAN.md)); the Home
-> Assistant side comes next.
+It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
 
-## What it will do
+> **Version 0.1.** Flowprint is new. It was built and tested on one house with a Hydrific Droplet. If something
+> looks wrong in yours, please [open an issue](https://github.com/jazzphone/flowprint/issues).
 
-### Uses
-- Splits the flow into separate uses at the sharp steps where valves open and close, so a toilet flushing while a faucet
-  runs counts as two uses, not one.
-- Ignores the meter's own smoothing (the slow ramp down a meter draws after the water stops).
-- Records each use with its flow, duration, volume and time.
+## What you get
 
-### Fixtures
-- Groups uses that look alike into candidate fixtures ("about 3.5 gal/min, 28 s, 1.6 gal, 41 uses").
-- You confirm, name, merge or split them, or mark one as not a fixture. One wrong use can be relabeled on its own.
-- Optional hint sensors make it sharper: an appliance's running state, a room's motion or lights. That is how it tells
-  two fixtures that look the same apart, like two identical toilets.
-- Learns from what you correct.
+- **A device for each fixture you keep** ("Hall Toilet", "Primary Shower", "Kitchen Faucet"), each with:
+  - **Uses today** and **Water today**
+  - **Last used**
+- **Leak sensors** that turn on when:
+  - **Continuous flow**: the water hasn't stopped for an hour (a running toilet, a hose left on, a burst pipe).
+  - **Trickle**: a small flow never stops (a dripping faucet, a slab leak).
+  - **Running too long**: water runs far longer than anything in your house runs at that flow (a stuck fill valve).
+  - **Repeated refills**: the same small refill comes again and again with no one around (a toilet leaking into its
+    bowl).
+  - **Unusual use**: a big use happens in the quiet hours or while you're away, with no appliance running.
+- **Last use** and **Water today** sensors for the whole house, and a **Fixtures to review** count.
+- An event for every use (`flowprint_use`) and every leak alert (`flowprint_leak`), for your automations.
+- Optionally, it **closes your shut-off valve** when a leak is certain.
 
-### Leaks
-- **Continuous flow**: the water hasn't stopped for an hour (a running toilet, a hose left on, a burst pipe).
-- **Trickle**: a small flow that never stops (a dripping faucet, a slab leak).
-- **Repeated refills**: the same small refill again and again with no one around (a toilet flapper).
-- **Too long**: water runs far longer than anything in the house runs at that flow (a stuck fill valve, a hose).
-- **Unusual**: a large use at night or while everyone is away, with no appliance running.
-- Optionally closes a shut-off valve when a leak is certain.
+## What you need
 
-### In Home Assistant
-- For each fixture you keep: uses and gallons today, last used, and running now.
-- An event for every use, for automations.
-- Binary sensors for each kind of leak.
-- Services to rename, confirm, merge, split and relabel, so any frontend can offer the review.
+- **Home Assistant 2025.6 or newer**, with [HACS](https://hacs.xyz).
+- **A whole-house flow sensor that updates every few seconds while water runs.** It must report the flow *right
+  now* (gal/min or L/min), not a running total. A [Hydrific Droplet](https://www.home-assistant.io/integrations/droplet/)
+  does (about every 4 seconds). A meter that reports once a minute is enough for some leak alerts, but too slow to
+  tell fixtures apart.
+- **Optional but worth it:**
+  - **Motion, occupancy or door sensors, or lights, in your bathrooms, kitchen and laundry room**, each in its area.
+    They tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same
+    apart, and how it names fixtures by their room.
+  - **A sensor that says your washer or dishwasher is running**: a "running" sensor, or a power sensor on its
+    circuit or plug. It lets Flowprint recognize the machine's fills, and keeps them from looking like a leak at
+    night.
 
-## What it needs
+## Install
 
-A Home Assistant sensor for whole-house flow rate that updates every few seconds while water runs. Flowprint is built
-and tested on a [Hydrific Droplet](https://www.home-assistant.io/integrations/droplet/) (a reading about every 4
-seconds), and any fast flow sensor should work. A meter that reports once a minute is enough for leaks, but too slow to
-tell fixtures apart.
+1. **Add Flowprint to HACS.** Click this button and confirm. It opens HACS in your Home Assistant with Flowprint
+   filled in:
+
+   [![Open your Home Assistant instance and open Flowprint in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=jazzphone&repository=flowprint&category=integration)
+
+   No button? In HACS, open the **⋮** menu (top right), choose **Custom repositories**, paste
+   `https://github.com/jazzphone/flowprint`, choose **Integration** as the type, and press **Add**.
+2. **Download it.** On Flowprint's page in HACS, press **Download**.
+3. **Restart Home Assistant** (Settings → System → the power icon → Restart).
+4. **Add the integration.** Click this button, or go to Settings → Devices & services → **Add integration** and search
+   for Flowprint:
+
+   [![Open your Home Assistant instance and start setting up Flowprint.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=flowprint)
+
+## Set up
+
+Setup is four short screens. Only the first one is required.
+
+1. **Your water meter.** Pick the sensor that reports how fast water is flowing now. For a Droplet it's the one named
+   like `sensor.droplet_..._flow_rate`.
+2. **Where water gets used.** Flowprint picks the motion, occupancy and presence sensors and lights it finds in areas
+   with names like *bathroom*, *kitchen* and *laundry*. Add or remove any. Each sensor's room is its **area**, so if
+   your sensors aren't in areas yet, put them in areas first (Settings → Areas). Flowprint picks door sensors only
+   if you add them.
+3. **Machines that use water.** Pick sensors that say a washer, dishwasher or other machine is running. For a power
+   sensor, Flowprint shows what it reads right now and asks above how many watts the machine is running. Pick a
+   little above what it draws when it's off (a washer that idles at 3 W and works at 300 W: try 15 or 20).
+4. **Leak alerts.**
+   - **Quiet hours** are when nobody should be using much water (midnight to 5 a.m. to start).
+   - **Away when** is optional: a zone (away when no one is in it, like `zone.home`), an alarm panel (away when
+     armed away or vacation), or a toggle (away when on).
+   - **Water that never stops, after**: how long water may run without stopping before Continuous flow turns on (an
+     hour to start). Twice that long, the leak is *certain*.
+   - **Shut-off valve** and **Close the valve when a leak is certain** are optional. Leave the closing off until
+     you've watched the alerts for a while.
+   - **Learn from the past**: how many days of your recorder's history Flowprint reads now (14 to start). With
+     history, fixtures show up today instead of in a week.
+
+You can change everything later: Settings → Devices & services → Flowprint → **Configure**.
+
+## The first days: review your fixtures
+
+Flowprint finds candidate fixtures on its own and names them by their shape ("Toilet 1", "Shower 2", "Faucet 3").
+You tell it which ones are real and what to call them. Until you do, they don't become devices.
+
+1. Go to Settings → Devices & services → Flowprint → **Configure** → **Review fixtures**.
+2. Flowprint shows one candidate at a time, biggest first, like this one:
+
+   > About 20 uses a day, typically 2.7 gal/min for 33 s, 1.6 gal each: 27% of your water.
+   > Rooms: Hall Bath 56%, Primary Bath 17%, Guest Bath 14%.
+   > Its uses come from Hall Bath (56%) and Primary Bath (17%) and Guest Bath (14%): one fixture per room?
+
+3. For each, choose:
+   - **A fixture: keep it**, give it a name (Flowprint suggests one from the room) and a kind.
+   - **One per room: split it by room**, when it offers to. Two toilets that work the same can't be told apart by
+     their water. Flowprint splits them by which bathroom was busy, and names each for its room.
+   - **Not a fixture** puts its uses out of the way.
+   - **Not sure: skip it** leaves it for next time.
+
+The **Fixtures to review** sensor tells you when there's something new to look at. Flowprint regroups every night at
+3:30, so give it a few days. Fixtures that run rarely (a bath, a hose) need a few uses before they show up.
+
+**Good to know:**
+- **Ice makers, water softeners and fridge dispensers** refill on their own, which looks like a leaking toilet. When
+  one shows up, keep it and choose the kind *Small use* or *Appliance*. Flowprint then stops counting it toward
+  Repeated refills.
+- **Two sinks in one bathroom** that run the same usually stay one fixture ("Primary Bath Faucet"). Flowprint can only
+  split them if they run differently or have a sensor each.
+- **Appliance fills** are found when a machine's running sensor says so. Flowprint's review says "most of its uses
+  start while the Washer runs" and suggests naming it after the machine.
+
+## Leak alerts
+
+Each alert is a binary sensor on the Flowprint device. Its **details** attribute says what happened: for example,
+"Water has run without stopping for 75 min". Flowprint turns alerts off on their own when the water stops; Repeated
+refills and Unusual use stay on for 12 hours. The **Clear leak alerts** button turns them all off now.
+
+To get a phone notification, add an automation like this (Settings → Automations → Create → ⋮ → Edit in YAML), with
+your own notify service:
+
+```yaml
+alias: Water leak alert
+triggers:
+  - trigger: event
+    event_type: flowprint_leak
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: Water alert
+      message: "{{ trigger.event.data.text }}"
+```
+
+## For automations and dashboards
+
+- **`flowprint_use`** fires after every use with `fixture`, `fixture_id`, `use_id`, `start`, `duration_s`, `flow_lpm`,
+  `volume_l` and `room`.
+- **`flowprint_leak`** fires when an alert begins, with `kind`, `text`, `certain`, `fixture_id` and `since`.
+- **Actions** (Developer tools → Actions), with fixture ids like `f3` from *Get fixtures*:
+
+| Action | What it does |
+|---|---|
+| `flowprint.get_fixtures` | Every fixture, kept or not, with its typical use, rooms, suggestions and recent uses |
+| `flowprint.rename_fixture` | Names a fixture, which keeps it |
+| `flowprint.set_kind` | Says what kind it is |
+| `flowprint.keep_fixture` / `flowprint.ignore_fixture` | Keeps it as named, or puts it out of the way |
+| `flowprint.merge_fixtures` | Two fixtures are one |
+| `flowprint.split_fixture` / `flowprint.split_by_room` | One fixture is really several |
+| `flowprint.relabel_use` | Moves one use to another fixture, or to none |
+| `flowprint.regroup` | Regroups now instead of tonight |
+| `flowprint.clear_leaks` | Turns the leak sensors off |
+
+Flowprint keeps 60 days of uses in Home Assistant's storage.
+
+## Troubleshooting
+
+- **"Nothing to review right now."** Flowprint needs some uses first. If you set *Learn from the past* to 0, wait a
+  few days, or check that the flow sensor changes while water runs (Developer tools → States).
+- **Fixtures show "Rooms: no room sensors said".** The room sensors you picked aren't in areas, or nothing was active
+  within 5 minutes before the water ran. Put the sensors in areas, then Configure → Rooms and appliances.
+- **Every use looks the same, or uses run together.** The flow sensor probably updates too slowly. Flowprint needs a
+  reading every few seconds while water runs.
+- **A machine's fills keep showing up as Unusual use at night.** Add its running sensor or power sensor under
+  Configure → Rooms and appliances.
 
 ## With Mantel
 
-[Mantel](https://github.com/jazzphone/mantel) shows Flowprint's fixtures on its Water page and offers the review in its
-Settings: what Flowprint found, a small picture of each fixture's flow, and recent times to jog your memory. Every
-change goes back to Flowprint through its services, so Home Assistant stays the one place that holds the data.
-Flowprint works without Mantel.
+[Mantel](https://github.com/jazzphone/mantel), a Home Assistant dashboard, can show Flowprint's fixtures on its Water
+page and run the review from its Settings. Flowprint works without it.
+
+## How it works
+
+The engine (`custom_components/flowprint/engine/`) is plain Python with no Home Assistant code. It:
+
+- splits the flow into uses at the moments valves open and close,
+- groups uses into fixtures by flow and duration, with room and appliance hints to tell look-alikes apart,
+- and runs the leak checks.
+
+[docs/PLAN.md](docs/PLAN.md) explains each part and what it found on a real house.
 
 ## Credits
 
