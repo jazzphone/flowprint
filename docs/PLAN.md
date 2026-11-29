@@ -187,6 +187,23 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   Other's) has its kind, room, uses today, its last 7 days, its usual use and its recent uses (`report.py`). Mantel's
   Water page reads them.
 
+- **0.2.7, rooms measured.** Every room signal a real house had was scored against two weeks of its uses whose room
+  was known some other way (hands washed just after a kept toilet's flush, the kept toilets and showers):
+  - Motion and occupancy were the same ceiling motion sensors, the occupancy ones only held longer: switching one for
+    the other changes nothing. An Apple Watch's room (Bermuda) put no one in a bathroom or the kitchen for 97% of the
+    faucet uses. A water heater's "hot water %" moved 17 times a day: too coarse.
+  - A short use's room is now the room someone **left** just after it (its motion began within 5 minutes before and
+    stopped within 3 after the end; the earliest stop), failing that the latest start as before: hand-washes in the
+    flush's room 16 of 42, from 14. Most misses were a sensor that had gone off before the washing ended: a ceiling
+    sensor doesn't see someone standing at a sink.
+  - **Bathroom humidity** rose 5 points or more for 37 of 38 showers, in their bathroom only. A long use whose
+    humidity rose in one bathroom is credited to it.
+  - A short use right after a flush is a hand-wash only if it isn't put with an appliance: on that house 21 of 66
+    were the washer's fills. Whether an appliance was *running* said too little (a washer-dryer's circuit was on for
+    63% of uses, the refrigerator's for 84%).
+  - Corrections: `flowprint_use` says the other kept fixtures the use fits as well, a blueprint asks on a phone which
+    one it was, and each fixture's recent uses carry their ids for `relabel_use`.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

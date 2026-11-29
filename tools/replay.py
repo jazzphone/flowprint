@@ -142,7 +142,7 @@ def print_leaks(rs: list[Reading], hints: Hints, lines, tz_name: str) -> int:
         run = sp.feed(r)
         if run:
             for u in run.uses:
-                rec = book.add(u, hints.context(u.start, lines))
+                rec = book.add(u, hints.context(u.start, lines, u.end))
                 alerts += w.use(rec)
             alerts += w.live(r.t, None)
         elif not sp.running or last_live < (sp.run_start or 0):
@@ -156,7 +156,7 @@ def print_leaks(rs: list[Reading], hints: Hints, lines, tz_name: str) -> int:
 def print_fixtures(uses, days: int, save: Path | None, hints: Hints | None = None, lines=None) -> int:
     book = Book()
     for u in sorted(uses, key=lambda u: u.start):
-        book.add(u, hints.context(u.start, lines or {}) if hints else None)
+        book.add(u, hints.context(u.start, lines or {}, u.end) if hints else None)
     book.regroup()
     if save:
         save.write_text(json.dumps(book.to_dict()))

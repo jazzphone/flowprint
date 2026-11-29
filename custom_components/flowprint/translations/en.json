@@ -13,7 +13,7 @@
       },
       "rooms": {
         "title": "Where water gets used",
-        "description": "Motion and occupancy sensors, lights and bathroom exhaust fans tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same apart, and names fixtures by their room. A fan is the strongest sign: it counts even when it's switched on a few minutes into a shower.\n\nFlowprint has picked the ones in areas that sound like bathrooms, kitchens and laundry rooms. Each sensor's room is its area, so put them in areas first. You can skip this and add them later.",
+        "description": "Motion and occupancy sensors, lights and bathroom exhaust fans tell Flowprint which room was busy when water ran. That's how it tells two toilets that look the same apart, and names fixtures by their room. A fan is the strongest sign: it counts even when it's switched on a few minutes into a shower. A bathroom's humidity sensor tells a shower's room too: humidity rises there and nowhere else.\n\nFlowprint has picked the ones in areas that sound like bathrooms, kitchens and laundry rooms. Each sensor's room is its area, so put them in areas first. You can skip this and add them later.",
         "data": {
           "rooms": "Room sensors"
         }
@@ -86,7 +86,7 @@
       },
       "rooms": {
         "title": "Where water gets used",
-        "description": "Motion and occupancy sensors, lights and bathroom exhaust fans tell Flowprint which room was busy when water ran. Each sensor's room is its area.",
+        "description": "Motion and occupancy sensors, lights, bathroom exhaust fans and bathroom humidity sensors tell Flowprint which room was busy when water ran. Each sensor's room is its area.",
         "data": {
           "rooms": "Room sensors"
         }

@@ -76,7 +76,9 @@ Setup is four short screens. Only the first one is required.
 2. **Where water gets used.** Flowprint picks the motion and occupancy sensors, lights and exhaust fans it finds in
    areas with names like *bathroom*, *kitchen* and *laundry* (not cameras, radar or a machine's own lights). Add or
    remove any. Each sensor's room is its **area**, so if your sensors aren't in areas yet, put them in areas first
-   (Settings → Areas). Flowprint picks door sensors only if you add them.
+   (Settings → Areas). Flowprint picks door sensors only if you add them. It also picks the **humidity sensors of
+   bathrooms**: a shower's humidity rises in its bathroom and nowhere else, which tells two showers apart better than
+   any motion sensor.
 3. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
    heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
    above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles
@@ -178,8 +180,9 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
 
 ## For automations and dashboards
 
-- **`flowprint_use`** fires after every use with `fixture`, `fixture_id`, `use_id`, `start`, `duration_s`, `flow_lpm`,
-  `volume_l` and `room`.
+- **`flowprint_use`** fires after every use with `fixture`, `fixture_id`, `kind`, `use_id`, `start`, `duration_s`,
+  `flow_lpm`, `volume_l`, `room` and `alternatives` (the other kept fixtures it fits as well, likeliest first, each
+  with `fixture_id` and `fixture`: what else it could have been).
 - **`flowprint_leak`** fires when an alert begins, with `kind`, `text`, `certain`, `fixture_id` and `since`.
 - **Actions** (Developer tools → Actions), with fixture ids like `f3` from *Get fixtures*:
 
@@ -199,6 +202,21 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
 
 Flowprint keeps 60 days of uses in Home Assistant's storage.
 
+### Tell Flowprint when it's wrong
+
+Every use you put right is one Flowprint learns from: the room sensors, hot water and humidity of that use now count
+for the right fixture. Two ways:
+
+- **Ask on your phone.** The blueprint *Flowprint - ask which fixture it was* sends a notification after a use that
+  could have been another fixture ("Which fixture was that? Flowprint thinks Kitchen Faucet."), with a button for each
+  one it could have been. Your tap moves the use. Pick which kinds to ask about, how often at most, and the hours.
+
+  [![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fjazzphone%2Fflowprint%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fflowprint%2Fask_which_fixture.yaml)
+
+- **From a dashboard.** Each fixture's *Water today* sensor lists its last uses in its `recent` attribute, each with
+  its `id`. `flowprint.relabel_use` with that `use_id` and another `fixture_id` moves it (Mantel's fixture sheet does
+  this with a tap).
+
 ## Troubleshooting
 
 - **"Nothing to review right now."** Flowprint needs some uses first. If you set *Learn from the past* to 0, wait a
@@ -208,7 +226,11 @@ Flowprint keeps 60 days of uses in Home Assistant's storage.
 - **Every use looks the same, or uses run together.** The flow sensor probably updates too slowly. Flowprint needs a
   reading every few seconds while water runs.
 - **Recommendations are only medium or low.** Give Flowprint more to go on: room sensors or exhaust fans in more
-  rooms, the water heater's temperature, and the appliances the power scan finds (Configure → Rooms and appliances).
+  rooms, bathroom humidity sensors, the water heater's temperature, and the appliances the power scan finds
+  (Configure → Rooms and appliances).
+- **Faucets end up in the wrong room.** A motion sensor on a bathroom's ceiling often misses someone standing still
+  at the sink. Flowprint goes by the room someone left right after a short use, and by a flush just before it, but a
+  sensor that sees the sink (a presence sensor, or a camera zone on it) and your corrections help most.
   When you change them, Flowprint reads their history again, so the recommendations improve right away.
 - **A machine's fills keep showing up as Unusual use at night.** Add its running sensor or power sensor under
   Configure → Rooms and appliances.

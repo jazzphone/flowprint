@@ -27,7 +27,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from .fixtures import KIND_NAMES, MIN_ROOM_USES, ROOM_SPLIT_SHARE, Book, Fixture, FixtureError, Record, _shares
-from .hints import AFTER, COLD_BELOW, FANS, HOT, HOT_FROM, HOT_RATE, ROOM, ROOMS, Hints
+from .hints import AFTER, COLD_BELOW, FANS, HOT_FROM, HOT_RATE, OWN_KEYS, Hints
 
 KEEP_ROOM = 0.5  # a room holding this share of a fixture's uses names it
 SURE_ROOM = 0.7
@@ -100,7 +100,7 @@ def appliance_of(book: Book, members: list[Record]) -> tuple[str | None, float, 
     """The appliance whose running sensor most follows a fixture's uses: its key, the share and the z-score."""
     best: tuple[str | None, float, float] = (None, 0.0, 0.0)
     n = len(members)
-    keys = {k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE, AFTER)}
+    keys = {k for r in members for k in r.context if k not in OWN_KEYS}
     for key in sorted(keys):
         on = sum(1 for r in members if r.context.get(key) == "on") / n
         seen = [r for r in book.records if key in r.context]

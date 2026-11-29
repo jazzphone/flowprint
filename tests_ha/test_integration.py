@@ -407,3 +407,62 @@ async def test_the_water_sensors_carry_what_a_dashboard_draws(hass: HomeAssistan
     assert toilet["usual"]["duration_s"] > 20 and len(toilet["recent"]) == 5
     other = hass.states.get("sensor.other_water_today").attributes
     assert other["kind"] == "other" and other["fixture_id"] is None
+
+
+# --- 0.2.7 -----------------------------------------------------------------------------------------------------------
+
+
+async def test_a_bathrooms_humidity_is_suggested_and_says_where_a_shower_was(hass: HomeAssistant, freezer) -> None:
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.flowprint.config_flow import suggest_rooms
+
+    areas, ents = ar.async_get(hass), er.async_get(hass)
+    where = {name: areas.async_create(name).id for name in ("Hall Bathroom", "Kitchen")}
+    hum = {"unit_of_measurement": "%", "device_class": "humidity"}
+    for eid, area in (("sensor.hall_bathroom_humidity", "Hall Bathroom"), ("sensor.kitchen_humidity", "Kitchen")):
+        ents.async_get_or_create("sensor", "test", eid.split(".")[1], suggested_object_id=eid.split(".")[1],
+                                 original_device_class="humidity")
+        ents.async_update_entity(eid, area_id=where[area])
+        hass.states.async_set(eid, "48", hum)
+    assert suggest_rooms(hass) == ["sensor.hall_bathroom_humidity"]  # a kitchen's air says nothing of a shower
+
+    entry = await setup(hass, options={"rooms": ["sensor.hall_bathroom_humidity"], "appliances": [], "history_days": 0})
+    assert [h.room for h in entry.runtime_data.hints.humidity] == ["Hall Bathroom"]
+    await flush(hass, freezer, gpm=2.2, secs=300)
+    rec = entry.runtime_data.last_use
+    for value in ("55", "66", "72"):
+        hass.states.async_set("sensor.hall_bathroom_humidity", value, hum)
+        freezer.tick(dt.timedelta(minutes=3))
+        await hass.async_block_till_done()
+    assert "humid" not in rec.context
+    freezer.tick(dt.timedelta(minutes=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert rec.context["humid"] == "Hall Bathroom"
+
+
+async def test_a_use_says_what_else_it_could_have_been_and_can_be_moved(hass: HomeAssistant, hass_storage, freezer) -> None:
+    await setup(hass, hass_storage, book_with(kept=True))
+    events = async_capture_events(hass, EVENT_USE)
+    await flush(hass, freezer)
+    (ev,) = events
+    assert ev.data["kind"] == "toilet" and ev.data["alternatives"] == []  # one kept fixture: nothing else it could be
+    recent = hass.states.get("sensor.hall_toilet_water_today").attributes["recent"]
+    assert recent[0]["id"] == ev.data["use_id"]
+    await hass.services.async_call(DOMAIN, "relabel_use", {"use_id": recent[0]["id"], "fixture_id": None}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.hall_toilet_water_today").attributes["recent"][0]["id"] != ev.data["use_id"]
+
+
+async def test_the_ask_which_fixture_blueprint_is_valid(hass: HomeAssistant) -> None:
+    from pathlib import Path
+
+    from homeassistant.components.blueprint.models import Blueprint
+    from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
+    from homeassistant.util.yaml import load_yaml
+
+    path = Path(__file__).parents[1] / "blueprints/automation/flowprint/ask_which_fixture.yaml"
+    bp = Blueprint(load_yaml(path), expected_domain="automation", schema=BLUEPRINT_SCHEMA)
+    assert set(bp.inputs) == {"phone", "kinds", "only_unsure", "gap", "from_time", "to_time"}

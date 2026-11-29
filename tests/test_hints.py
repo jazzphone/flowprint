@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 
 import pytest
-from flowprint_engine import GPM, ApplianceHint, Book, FixtureError, Hints, RoomHint, Timeline, Use
+from flowprint_engine import GPM, ApplianceHint, Book, FixtureError, Hints, HumidityHint, RoomHint, Timeline, Use
 from flowprint_engine.hints import ACTIVE_S, is_on
 
 T0 = 946684800.0  # 2000-01-01
@@ -213,3 +213,58 @@ def test_a_busy_kitchen_active_during_flushes_isnt_credited_with_them():
     toilet = next(f for f in book.fixtures.values() if f.kind == "toilet")
     names = {f.name for f in book.split_by_room(toilet.id)}
     assert names == {"Hall Bath Toilet", "Primary Bath Toilet"}
+
+
+# --- the room someone left (0.2.7) ----------------------------------------------------------------------------------
+
+
+def test_a_timeline_says_when_it_stopped_after_a_moment():
+    t = tl((0, "off"), (100, "on"), (200, "off"), (400, "on"), (900, "off"))
+    assert t.stops_after(T0 + 150, 180) == T0 + 200  # on then, off 50 s later
+    assert t.stops_after(T0 + 300, 180) is None  # it comes on at 400 and stops at 900: too late
+    assert t.stops_after(T0 + 300, 700) == T0 + 900
+    assert t.stops_after(T0 + 950, 180) is None  # off, and nothing after
+
+
+def test_a_short_uses_room_is_the_one_someone_left_just_after_it():
+    # someone in the Hall Bath since 60 s before; someone walked into the Primary Bath later and stays
+    lines = {"binary_sensor.hall_motion": tl((0, "off"), (40, "on"), (160, "off")),
+             "binary_sensor.primary_motion": tl((0, "off"), (90, "on"), (2000, "off"))}
+    assert HINTS.room_at(T0 + 100, lines) == "Primary Bath"  # the latest start
+    assert HINTS.context(T0 + 100, lines, T0 + 130)["room"] == "Hall Bath"  # left 30 s after the end
+    assert HINTS.context(T0 + 100, lines)["room"] == "Primary Bath"  # no end known: the latest start
+
+
+def test_a_long_use_keeps_the_latest_start():
+    lines = {"binary_sensor.hall_motion": tl((0, "off"), (40, "on"), (700, "off")),
+             "binary_sensor.primary_motion": tl((0, "off"), (90, "on"), (2000, "off"))}
+    assert HINTS.context(T0 + 100, lines, T0 + 600)["room"] == "Primary Bath"
+
+
+def test_a_door_or_a_light_going_off_isnt_someone_leaving():
+    hints = Hints(rooms=[RoomHint("binary_sensor.hall_door", "Hall Bath", presence=False), RoomHint("light.hall", "Hall Bath"),
+                         RoomHint("binary_sensor.primary_motion", "Primary Bath")])
+    lines = {"binary_sensor.hall_door": tl((0, "off"), (40, "on"), (150, "off")),
+             "light.hall": tl((0, "off"), (40, "on"), (150, "off")),
+             "binary_sensor.primary_motion": tl((0, "off"), (60, "on"), (2000, "off"))}
+    assert hints.room_left(T0 + 100, T0 + 130, lines) is None
+
+
+# --- humidity (0.2.7) -----------------------------------------------------------------------------------------------
+
+
+def test_the_rooms_whose_humidity_rose_after_a_use_started():
+    hints = Hints(humidity=[HumidityHint("sensor.hall_humidity", "Hall Bath"), HumidityHint("sensor.primary_humidity", "Primary Bath")])
+    lines = {"sensor.hall_humidity": tl((0, "48"), (300, "61"), (900, "70")),
+             "sensor.primary_humidity": tl((0, "50"), (500, "53"))}
+    assert hints.humid_rooms(T0 + 60, lines) == {"humid": "Hall Bath"}
+    assert hints.humid_rooms(T0 + 5000, lines) == {}
+    assert hints.later and not Hints().later
+
+
+def test_hints_with_humidity_and_presence_round_trip():
+    hints = Hints(rooms=[RoomHint("binary_sensor.hall_door", "Hall Bath", presence=False)],
+                  humidity=[HumidityHint("sensor.hall_humidity", "Hall Bath")])
+    assert Hints.from_dict(hints.to_dict()) == hints
+    old = {"rooms": [{"entity_id": "binary_sensor.x", "room": "Hall Bath"}], "appliances": []}
+    assert Hints.from_dict(old).rooms[0].presence and Hints.from_dict(old).humidity == []

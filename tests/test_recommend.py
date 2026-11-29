@@ -379,3 +379,49 @@ def test_a_bathroom_is_one_named_so_or_one_with_a_toilet_kept():
     toilet = by_kind(book, "toilet")
     book.rename(toilet.id, "Jack and Jill Toilet")
     assert is_bathroom(book, "Jack and Jill")
+
+
+# --- 0.2.7: appliance fills, humidity, what else a use could have been ------------------------------------------------
+
+
+def test_a_washers_fill_right_after_a_flush_is_no_hand_wash():
+    book = house()
+    book.split_by_room(by_kind(book, "toilet").id)
+    fills = uses(30, 1.2, 25, 30, at=9 * 10**6)
+    for u in fills:
+        book.add(u, ctx("Laundry Room"))
+    book.regroup()
+    washer = book.fixtures[book.records[-1].fixture]
+    book.rename(washer.id, "Laundry")
+    book.set_kind(washer.id, "appliance")
+    # each fill a minute after a Hall Bath flush
+    for flush, fill in zip(uses(6, 3.0, 32, 31, at=10 * 10**6), uses(6, 1.2, 25, 32, at=10 * 10**6 + 60), strict=True):
+        book.add(flush, ctx("Hall Bath", hot=0.01))
+        rec = book.add(fill, ctx("Laundry Room"))
+        assert rec.fixture == washer.id and "after" not in rec.context
+
+
+def test_a_long_use_whose_humidity_rose_in_one_bathroom_is_credited_there():
+    book = house()
+    showers = book.uses_of(by_kind(book, "shower").id)
+    for r in showers[:5]:
+        r.context.update({"room": "Kitchen", "rooms": "Kitchen", "humid": "Hall Bath"})
+    credited = book.credited_rooms(showers)
+    assert all(credited[r.id] == "Hall Bath" for r in showers[:5])
+    assert credited[showers[6].id] == "Primary Bath"
+
+
+def test_what_else_a_use_could_have_been_is_the_other_kept_fixtures_it_fits():
+    book = Book()
+    for u in uses(40, 0.6, 30, 40):
+        book.add(u, ctx("Kitchen"))
+    for u in uses(40, 0.62, 31, 41, at=10**6):
+        book.add(u, ctx("Hall Bath"))
+    book.regroup()
+    faucet = by_kind(book, "faucet")
+    book.split_by_room(faucet.id)
+    kept = sorted(f.name for f in book.fixtures.values() if f.confirmed)
+    assert kept == ["Hall Bath Faucet", "Kitchen Faucet"]
+    rec = book.add(uses(1, 0.61, 30, 42, at=3 * 10**6)[0], ctx("Kitchen"))
+    other = book.alternatives(rec)
+    assert len(other) == 1 and other[0] != rec.fixture and book.fixtures[other[0]].confirmed

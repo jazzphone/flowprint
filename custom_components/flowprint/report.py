@@ -100,7 +100,7 @@ def fixture(fp: Flowprint, fid: str | None) -> dict[str, Any]:
             "hot": hot,
         }
         out["recent"] = [
-            {"start": dt_util.utc_from_timestamp(r.start).isoformat(), "duration_s": round(r.duration),
+            {"id": r.id, "start": dt_util.utc_from_timestamp(r.start).isoformat(), "duration_s": round(r.duration),
              "liters": round(r.volume, 2)}
             for r in reversed(members[-RECENT:])
         ]

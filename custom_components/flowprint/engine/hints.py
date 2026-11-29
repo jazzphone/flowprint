@@ -2,8 +2,15 @@
 
 A use's shape can't tell two identical toilets apart, or an appliance's fill from a faucet. Other sensors can:
 
-- **Rooms.** Motion, occupancy, door and light entities, each in a room. A use's room is the room most recently active
-  when it started: the one whose activity began latest within ACTIVE_S before the start (or just after it).
+- **Rooms.** Motion, occupancy, door and light entities, each in a room. A short use's room is the room someone left
+  just after it: of the rooms whose motion or occupancy began within LEFT_BEGAN_S before the start and stopped
+  within STOP_S after the end, the one that stopped first. People leave a bathroom soon after washing their hands,
+  while a busy kitchen goes on. Failing that (and for a long use), the room whose activity began latest within
+  ACTIVE_S before the start (or just after it). (On one house, 2026-11-29, hands washed just after a flush: 16 of 42
+  in the flush's room this way, 14 by the latest start alone. Most were missed because a ceiling motion sensor
+  doesn't see someone standing still at a sink: theirs had gone off before the washing ended.)
+- **Humidity.** A bathroom's humidity sensor rises for a shower or a bath, there and nowhere else. It's known only
+  HUMID_S after the start, so it's added to the use then, with the hot water.
 - **Appliances.** An entity that says an appliance is running: a running binary sensor, a machine state, or a power
   sensor above a threshold. A use records each appliance as on or off.
 - **Hot water.** A tank water heater's temperature (its lower tank, where cold water comes in, shows it best) drops
@@ -12,7 +19,8 @@ A use's shape can't tell two identical toilets apart, or an appliance's fill fro
 
 The context is a small dict kept with each use: the room most recently active ("room"), every room active around the
 start ("rooms", comma-separated, for learning which rooms a fixture is in), and each appliance on or off:
-{"room": "Hall Bath", "rooms": "Hall Bath,Kitchen", "binary_sensor.washer_running": "on"}.
+{"room": "Hall Bath", "rooms": "Hall Bath,Kitchen", "binary_sensor.washer_running": "on"}. Later, also "humid" (the
+rooms whose humidity rose).
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from dataclasses import dataclass, field
 ROOM = "room"
 ROOMS = "rooms"
 FANS = "fans"  # the rooms whose exhaust fan ran around the start, comma-separated
+HUMID = "humid"  # the rooms whose humidity rose after the start (a shower's or a bath's), comma-separated
 AFTER = "after"  # the room of a kept toilet flushed just before (or while) this use started: hands washed after
 HOT = "hot"  # "hot", "warm" or "cold"
 HOT_RATE = "hot_rate"  # the tank's drop, °C per liter, as text
@@ -39,6 +48,18 @@ AFTER_S = 30.0
 # A room is active for a use when its activity began this long before the start (s): motion sensors turn on again
 # while someone moves about, so a person in the room keeps it active.
 RECENT_S = 300.0
+# The context's own keys; every other key is an appliance's entity id.
+OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate"})
+# A use this long or shorter (s) is credited to the room someone left just after it: its motion stopped within STOP_S
+# of the end. A shower's room is better told by its humidity and its fan.
+SHORT_S = 180.0
+STOP_S = 180.0
+LEFT_BEGAN_S = 300.0
+# HUMIDITY: a room's humidity rose for a use when it climbed this many points (%) within HUMID_S of the start. Measured on
+# a house (2026-11-29): its showers raised their bathroom's humidity by a median of 26-34 points, 5 or more in 37 of 38;
+# the other bathrooms' stayed flat.
+HUMID_RISE = 5.0
+HUMID_S = 1200.0
 # States that mean off, idle or nothing, whatever the entity.
 OFF_STATES = frozenset(
     {"off", "idle", "standby", "stop", "stopped", "none", "unknown", "unavailable", "", "closed", "clear", "not_home",
@@ -54,9 +75,18 @@ class RoomHint:
     # humidity, a few minutes into a shower, so a fan gets FAN_AFTER_S.
     after_s: float = AFTER_S
     fan: bool = False  # an exhaust fan: its room's strongest sign of a shower or a toilet
+    # Its stopping says someone left the room (a motion, occupancy or presence sensor; not a door, open or shut with
+    # no one there, nor a light left on)
+    presence: bool = True
 
 
 FAN_AFTER_S = 600.0
+
+
+@dataclass(frozen=True, slots=True)
+class HumidityHint:
+    entity_id: str
+    room: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +147,20 @@ class Timeline:
             i -= 1
         return None
 
+    def stops_after(self, t: float, within: float) -> float | None:
+        """When it next turns off after t, if it was on at t (or came on after) and turns off by t + within."""
+        i = bisect.bisect_right(self.times, t) - 1
+        j = max(i, 0)
+        was_on = i >= 0 and is_on(self.states[i])
+        for k in range(j + 1, len(self.times)):
+            if self.times[k] > t + within:
+                return None
+            if is_on(self.states[k]):
+                was_on = True
+            elif was_on:
+                return self.times[k]
+        return None
+
     def on_within(self, t: float, within: float, on_above: float | None = None) -> bool:
         """On at any time from t - within to t + within."""
         if is_on(self.state_at(t - within), on_above):
@@ -146,11 +190,34 @@ class Hints:
     rooms: list[RoomHint] = field(default_factory=list)
     appliances: list[ApplianceHint] = field(default_factory=list)
     water_heater: WaterHeaterHint | None = None
+    humidity: list[HumidityHint] = field(default_factory=list)
 
     @property
     def entity_ids(self) -> list[str]:
-        out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances]
+        out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances] + [h.entity_id for h in self.humidity]
         return out + [self.water_heater.entity_id] if self.water_heater else out
+
+    @property
+    def later(self) -> bool:
+        """Something about a use is known only a while after it: its hot water, its humidity."""
+        return self.water_heater is not None or bool(self.humidity)
+
+    def humid_rooms(self, start: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+        """The rooms whose humidity rose by HUMID_RISE within HUMID_S of the start (empty when none did)."""
+        rooms = set()
+        for h in self.humidity:
+            line = timelines.get(h.entity_id)
+            if line is None:
+                continue
+            before = _num(line.state_at(start))
+            after = [x for v in line.values_between(start, start + HUMID_S) if (x := _num(v)) is not None]
+            if before is not None and after and max(after) - before >= HUMID_RISE:
+                rooms.add(h.room)
+        return {HUMID: ",".join(sorted(rooms))} if rooms else {}
+
+    def later_context(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+        """What is known only a while after a use: its hot water and the rooms whose humidity rose."""
+        return {**self.hot_water(start, end, volume_l, timelines), **self.humid_rooms(start, timelines)}
 
     def hot_water(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
         """How hot a use was, from the tank's drop while it ran and a while after (empty when there's no telling)."""
@@ -159,14 +226,8 @@ class Hints:
         if wh is None or line is None or volume_l <= 0:
             return {}
 
-        def num(v: str | None) -> float | None:
-            try:
-                return float(v) if v is not None else None
-            except ValueError:
-                return None
-
-        before = num(line.state_at(start))
-        during = [x for v in line.values_between(start, end + HOT_LAG_S) if (x := num(v)) is not None]
+        before = _num(line.state_at(start))
+        during = [x for v in line.values_between(start, end + HOT_LAG_S) if (x := _num(v)) is not None]
         if before is None or not during:
             return {}
         drop = max(0.0, before - min(during)) * (5 / 9 if wh.fahrenheit else 1.0)
@@ -174,9 +235,10 @@ class Hints:
         kind = "cold" if rate < COLD_BELOW else "hot" if rate >= HOT_FROM else "warm"
         return {HOT: kind, HOT_RATE: f"{rate:.4f}"}
 
-    def context(self, t: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+    def context(self, t: float, timelines: dict[str, Timeline], end: float | None = None) -> dict[str, str]:
+        """What the hints say of a use that started at t (and ended at end, when it's known)."""
         out: dict[str, str] = {}
-        room = self.room_at(t, timelines)
+        room = (self.room_left(t, end, timelines) if end is not None and end - t <= SHORT_S else None) or self.room_at(t, timelines)
         if room:
             out[ROOM] = room
         active = self.active_rooms(t, timelines)
@@ -202,6 +264,22 @@ class Hints:
             if onset is not None and onset >= t - RECENT_S:
                 out.add(h.room)
         return out
+
+    def room_left(self, start: float, end: float, timelines: dict[str, Timeline]) -> str | None:
+        """The room someone left just after a use: its motion or occupancy began within LEFT_BEGAN_S before the start
+        (or just after it) and stopped within STOP_S after the end. Of several, the one that stopped first."""
+        best, best_stop = None, math.inf
+        for h in self.rooms:
+            tl = timelines.get(h.entity_id)
+            if tl is None or not h.presence or h.fan or not h.entity_id.startswith("binary_sensor."):
+                continue
+            onset = tl.last_onset(start + h.after_s)
+            if onset is None or onset < start - LEFT_BEGAN_S:
+                continue
+            stop = tl.stops_after(end, STOP_S)
+            if stop is not None and stop < best_stop:
+                best, best_stop = h.room, stop
+        return best
 
     def room_at(self, t: float, timelines: dict[str, Timeline]) -> str | None:
         """The room whose activity began latest before t, within ACTIVE_S.
@@ -231,10 +309,11 @@ class Hints:
 
     def to_dict(self) -> dict:
         return {
-            "rooms": [{"entity_id": h.entity_id, "room": h.room, "after_s": h.after_s, "fan": h.fan}
+            "rooms": [{"entity_id": h.entity_id, "room": h.room, "after_s": h.after_s, "fan": h.fan, "presence": h.presence}
                       for h in self.rooms],
             "water_heater": {"entity_id": self.water_heater.entity_id, "fahrenheit": self.water_heater.fahrenheit}
             if self.water_heater else None,
+            "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
             "appliances": [
                 {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above, "within_s": h.within_s}
                 for h in self.appliances
@@ -244,7 +323,7 @@ class Hints:
     @classmethod
     def from_dict(cls, data: dict) -> Hints:
         return cls(
-            rooms=[RoomHint(r["entity_id"], r["room"], r.get("after_s", AFTER_S), r.get("fan", False))
+            rooms=[RoomHint(r["entity_id"], r["room"], r.get("after_s", AFTER_S), r.get("fan", False), r.get("presence", True))
                    for r in data.get("rooms", [])],
             water_heater=WaterHeaterHint(data["water_heater"]["entity_id"], data["water_heater"].get("fahrenheit", True))
             if data.get("water_heater") else None,
@@ -252,4 +331,12 @@ class Hints:
                 ApplianceHint(a["entity_id"], a["name"], a.get("on_above"), a.get("within_s", 0.0))
                 for a in data.get("appliances", [])
             ],
+            humidity=[HumidityHint(h["entity_id"], h["room"]) for h in data.get("humidity", [])],
         )
+
+
+def _num(v: str | None) -> float | None:
+    try:
+        return float(v) if v is not None else None
+    except ValueError:
+        return None

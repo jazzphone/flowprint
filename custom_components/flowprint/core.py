@@ -61,6 +61,7 @@ from .engine import (
     ApplianceHint,
     Book,
     Hints,
+    HumidityHint,
     LeakSettings,
     LeakWatch,
     Reading,
@@ -71,7 +72,7 @@ from .engine import (
     Timeline,
     WaterHeaterHint,
 )
-from .engine.hints import FAN_AFTER_S, HOT_LAG_S
+from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,16 +113,28 @@ def is_fan(entity_id: str) -> bool:
     return domain == "fan" or (domain == "switch" and "fan" in object_id.split("_"))
 
 
+def device_class(hass: HomeAssistant, entity_id: str) -> str | None:
+    st = hass.states.get(entity_id)
+    ent = er.async_get(hass).async_get(entity_id)
+    return (st.attributes.get("device_class") if st else None) or (ent.device_class or ent.original_device_class if ent else None)
+
+
+# A door or window is open or shut with no one there: its opening says someone came, not that someone is in the room
+NOT_PRESENCE = {"door", "garage_door", "opening", "window"}
+
+
 def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
-    rooms = []
+    rooms, humidity = [], []
     for eid in options.get(CONF_ROOMS, []):
         room = room_of(hass, eid)
         if not room:
             _LOGGER.info("%s is in no area, so it can't say which room water is used in", eid)
+        elif eid.startswith("sensor.") and device_class(hass, eid) == "humidity":
+            humidity.append(HumidityHint(eid, room))
         elif is_fan(eid):
             rooms.append(RoomHint(eid, room, FAN_AFTER_S, True))
         else:
-            rooms.append(RoomHint(eid, room))
+            rooms.append(RoomHint(eid, room, presence=device_class(hass, eid) not in NOT_PRESENCE))
     appliances = [
         ApplianceHint(a["entity_id"], a.get("name") or a["entity_id"], a.get("on_above"), a.get("within_s", 0.0))
         for a in options.get(CONF_APPLIANCES, [])
@@ -131,7 +144,7 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
         st = hass.states.get(eid)
         unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
         heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
-    return Hints(rooms=rooms, appliances=appliances, water_heater=heater)
+    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity)
 
 
 class Flowprint:
@@ -264,16 +277,21 @@ class Flowprint:
     def _take_run(self, run: Run) -> None:
         began: list[Alert] = []
         for use in run.uses:
-            rec = self.book.add(use, self.hints.context(use.start, self.timelines))
+            rec = self.book.add(use, self.hints.context(use.start, self.timelines, use.end))
             self.last_use = rec
-            if self.hints.water_heater is not None:
-                self._hot_pending[rec.id] = async_call_later(self.hass, HOT_LAG_S + 5, self._hot_later(rec))
+            if self.hints.later:
+                wait = max(HOT_LAG_S if self.hints.water_heater else 0, HUMID_S if self.hints.humidity else 0)
+                self._hot_pending[rec.id] = async_call_later(self.hass, wait + 5, self._hot_later(rec))
             began += self.leaks.use(rec, away=self._away())
             fx = self.book.fixtures.get(rec.fixture) if rec.fixture else None
+            # (the other kept fixtures it fits as well: what to offer when asking "was that ...?")
+            others = [self.book.fixtures[fid] for fid in self.book.alternatives(rec)]
             self.hass.bus.async_fire(EVENT_USE, {
                 "use_id": rec.id, "fixture_id": rec.fixture, "fixture": fx.name if fx else None,
+                "kind": fx.kind if fx else None,
                 "start": dt_util.utc_from_timestamp(rec.start).isoformat(), "duration_s": round(rec.duration),
                 "flow_lpm": round(rec.flow, 2), "volume_l": round(rec.volume, 2), "room": rec.context.get("room"),
+                "alternatives": [{"fixture_id": f.id, "fixture": f.name} for f in others],
             })
         began += self.leaks.live(run.end, None)
         self._announce(began)
@@ -281,12 +299,12 @@ class Flowprint:
         self.changed()
 
     def _hot_later(self, rec: Record):
-        """Once the tank has had time to show it: how hot the use was."""
+        """Once the tank and the bathrooms' air have had time to show it: how hot the use was, and where humidity rose."""
 
         @callback
         def done(_now: dt.datetime) -> None:
             self._hot_pending.pop(rec.id, None)
-            rec.context.update(self.hints.hot_water(rec.start, rec.end, rec.volume, self.timelines))
+            rec.context.update(self.hints.later_context(rec.start, rec.end, rec.volume, self.timelines))
             self.save()
 
         return done
@@ -370,8 +388,8 @@ class Flowprint:
                 continue
             if (run := splitter.feed(Reading(st.last_changed.timestamp(), to_lpm(st)))) is not None:
                 for use in run.uses:
-                    ctx = self.hints.context(use.start, lines)
-                    ctx.update(self.hints.hot_water(use.start, use.end, use.volume, lines))
+                    ctx = self.hints.context(use.start, lines, use.end)
+                    ctx.update(self.hints.later_context(use.start, use.end, use.volume, lines))
                     self.book.add(use, ctx)
                     n += 1
         self.book.prune(until)
@@ -412,8 +430,8 @@ class Flowprint:
                 if isinstance(st, State):
                     line.add(st.last_changed.timestamp(), st.state)
         for rec in records:
-            ctx = self.hints.context(rec.start, lines)
-            ctx.update(self.hints.hot_water(rec.start, rec.end, rec.volume, lines))
+            ctx = self.hints.context(rec.start, lines, rec.end)
+            ctx.update(self.hints.later_context(rec.start, rec.end, rec.volume, lines))
             rec.context = ctx
         self._hints_read = self.hints.to_dict()
         self.history_status = "done"

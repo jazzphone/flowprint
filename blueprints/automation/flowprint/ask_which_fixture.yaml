@@ -1,0 +1,131 @@
+blueprint:
+  name: Flowprint - ask which fixture it was
+  description: >-
+    After a use Flowprint isn't sure of (it fits another kept fixture too), ask on a phone which fixture it was.
+    The answer moves the use there with flowprint.relabel_use, and Flowprint learns from it: each answer is a use
+    whose fixture is known.
+  domain: automation
+  source_url: https://github.com/jazzphone/flowprint/blob/main/blueprints/automation/flowprint/ask_which_fixture.yaml
+  input:
+    phone:
+      name: Phone to ask
+      description: A phone with the Home Assistant app.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    kinds:
+      name: Fixtures to ask about
+      description: Ask only about uses Flowprint put with a fixture of these kinds.
+      default: [faucet, small, toilet]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Faucets
+              value: faucet
+            - label: Small uses
+              value: small
+            - label: Toilets
+              value: toilet
+            - label: Showers
+              value: shower
+            - label: Baths
+              value: bath
+            - label: Appliances
+              value: appliance
+            - label: Other
+              value: other
+    only_unsure:
+      name: Only when it could be another fixture
+      description: Ask only when the use fits another kept fixture as well. Off, it asks about every use of those kinds.
+      default: true
+      selector:
+        boolean:
+    gap:
+      name: Ask at most once every
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+    from_time:
+      name: Ask from
+      default: "08:00:00"
+      selector:
+        time:
+    to_time:
+      name: Ask until
+      default: "21:00:00"
+      selector:
+        time:
+
+mode: queued
+max_exceeded: silent
+
+triggers:
+  - trigger: event
+    event_type: flowprint_use
+    id: use
+  - trigger: event
+    event_type: mobile_app_notification_action
+    id: answer
+
+variables:
+  kinds: !input kinds
+  only_unsure: !input only_unsure
+  gap: !input gap
+  from_time: !input from_time
+  to_time: !input to_time
+
+# (here, not in the actions: the automation's last_triggered then moves only for a use it asks about or an answer)
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'answer' %}
+        {{ (trigger.event.data.action | default('')).startswith('FLOWPRINT|') }}
+      {% else %}
+        {% set d = trigger.event.data %}
+        {% set last = this.attributes.last_triggered if this is defined and this.attributes is defined else none %}
+        {% set clock = now().strftime('%H:%M:%S') %}
+        {{ d.fixture_id is not none and d.kind in kinds
+           and (not only_unsure or (d.alternatives | default([]) | length) > 0)
+           and from_time <= clock < to_time
+           and (last is none or (now() - as_datetime(last)).total_seconds() >= gap * 60) }}
+      {% endif %}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: use
+        sequence:
+          - variables:
+              d: "{{ trigger.event.data }}"
+              gallons: "{{ (d.volume_l / 3.785411784) | round(1) }}"
+              at: "{{ as_timestamp(d.start) | timestamp_custom('%-I:%M %p') }}"
+          - domain: mobile_app
+            type: notify
+            device_id: !input phone
+            title: Which fixture was that?
+            message: >-
+              {{ gallons }} gal for {{ d.duration_s }} s at {{ at }}. Flowprint thinks {{ d.fixture }}.
+            data:
+              tag: "flowprint-{{ d.use_id }}"
+              actions: >-
+                {% set ns = namespace(out=[{'action': 'FLOWPRINT|' ~ d.use_id ~ '|' ~ d.fixture_id, 'title': 'Yes, ' ~ d.fixture}]) %}
+                {% for a in d.alternatives | default([]) %}
+                  {% set ns.out = ns.out + [{'action': 'FLOWPRINT|' ~ d.use_id ~ '|' ~ a.fixture_id, 'title': a.fixture}] %}
+                {% endfor %}
+                {{ ns.out }}
+      - conditions:
+          - condition: trigger
+            id: answer
+        sequence:
+          - variables:
+              parts: "{{ trigger.event.data.action.split('|') }}"
+          - action: flowprint.relabel_use
+            data:
+              use_id: "{{ parts[1] }}"
+              fixture_id: "{{ parts[2] }}"

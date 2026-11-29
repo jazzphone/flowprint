@@ -47,6 +47,8 @@ from .const import (
     REVIEW_USES,
     WET_AREA_WORDS,
 )
+
+BATH_AREA_WORDS = ("bath", "shower", "powder", "restroom", "lavatory")
 from .core import is_fan, power_peaks, room_of
 from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recheck, recommend
 from .engine.fixtures import KIND_NAMES
@@ -57,6 +59,7 @@ ROOM_FILTER = [
     {"domain": "light"},
     {"domain": "fan"},
     {"domain": "switch"},
+    {"domain": "sensor", "device_class": ["humidity"]},
 ]
 APPLIANCE_FILTER = [
     {"domain": "binary_sensor"},
@@ -74,7 +77,8 @@ def _words(*texts: str | None) -> set[str]:
 
 
 def suggest_rooms(hass: HomeAssistant) -> list[str]:
-    """Motion and occupancy sensors, lights and exhaust fans in areas whose names say they have water.
+    """Motion and occupancy sensors, lights and exhaust fans in areas whose names say they have water, and the
+    humidity sensors of bathrooms.
 
     Left out: a camera's, a radar's or a watch's view of a room, indicator lights, and anything of a machine's (a
     washer's drum light, its finished sensor), which say nothing about a person in the room. A fan's switch is left out
@@ -84,7 +88,7 @@ def suggest_rooms(hass: HomeAssistant) -> list[str]:
     ents = er.async_get(hass)
     fans = {e.entity_id.split(".", 1)[1] for e in ents.entities.values() if e.domain == "fan"}
     for ent in ents.entities.values():
-        if ent.disabled or ent.domain not in ("binary_sensor", "light", "fan", "switch"):
+        if ent.disabled or ent.domain not in ("binary_sensor", "light", "fan", "switch", "sensor"):
             continue
         if ent.domain == "switch" and (not is_fan(ent.entity_id) or ent.entity_id.split(".", 1)[1] in fans):
             continue
@@ -95,10 +99,12 @@ def suggest_rooms(hass: HomeAssistant) -> list[str]:
         words = _words(ent.entity_id, ent.name, ent.original_name, st.attributes.get("friendly_name") if st else None)
         if words & NOT_ROOM_WORDS:
             continue
-        if ent.domain == "binary_sensor":
-            dc = (st.attributes.get("device_class") if st else None) or ent.device_class or ent.original_device_class
-            if dc not in ("motion", "occupancy"):
-                continue
+        dc = (st.attributes.get("device_class") if st else None) or ent.device_class or ent.original_device_class
+        if ent.domain == "binary_sensor" and dc not in ("motion", "occupancy"):
+            continue
+        # (a bathroom's humidity: it rises for a shower there and nowhere else)
+        if ent.domain == "sensor" and (dc != "humidity" or not any(w in room.lower() for w in BATH_AREA_WORDS)):
+            continue
         out.append(ent.entity_id)
     return sorted(out)
 

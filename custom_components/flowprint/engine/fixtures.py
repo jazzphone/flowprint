@@ -13,7 +13,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from .hints import AFTER, FANS, HOT, HOT_RATE, ROOM, ROOMS, Hints
+from .hints import AFTER, FANS, HOT_RATE, HUMID, OWN_KEYS, ROOM, ROOMS, Hints
 from .splitter import Use
 from .units import GPM
 
@@ -37,8 +37,14 @@ SAME_CANDIDATE = 1.0  # units; a regrouped candidate this close to an old one is
 # A use that starts while a kept toilet refills, or within AFTER_FLUSH_S after, is credited to that toilet's room:
 # hands are washed after a flush, at that bathroom's sink. That's surer than any motion sensor.
 AFTER_FLUSH_S = 180.0
+# (Not a use put with an appliance: a washer's fill just after a flush is no hand-wash. On one house, 21 of 66 short
+# uses after a flush were the washer's. Whether an appliance was running says too little: a washer-dryer's circuit was
+# on during 63% of that house's uses.)
+# A use as long as a shower whose humidity rose in one room only is credited to that room: humidity rises for a shower
+# there and nowhere else.
+SHOWER_MIN_S = 180.0
 # Otherwise a use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
-# house's uses (lift of 1 or more), the one most recently active, else the most typical.
+# house's uses (lift of 1 or more), the hints' room when it's one, else the most typical.
 # A fixture's uses come from several rooms when at least two each hold this share (and MIN_ROOM_USES): split by room.
 ROOM_SPLIT_SHARE = 0.12
 MIN_ROOM_USES = 5
@@ -196,8 +202,8 @@ class Book:
             context=dict(context or {}),
         )
         fixtures = list(self.fixtures.values())
-        self._mark_after_flush([rec])
         rec.fixture = self._place(rec, fixtures, self._profiles(fixtures))
+        self._mark_after_flush([rec])
         self.records.append(rec)
         return rec
 
@@ -218,7 +224,8 @@ class Book:
         ends = [e for _, e, _ in flushes]
         for rec in records:
             rec.context.pop(AFTER, None)
-            if rec.fixture in rooms:
+            fx = self.fixtures.get(rec.fixture) if rec.fixture else None
+            if rec.fixture in rooms or (fx is not None and fx.kind == "appliance"):
                 continue
             i = bisect.bisect_left(ends, rec.start - AFTER_FLUSH_S)
             for start, _, room in flushes[i:]:
@@ -416,7 +423,7 @@ class Book:
             out.append(Suggestion("name", f"{share:.0%} of its uses are in {room}: name it {name}?", share=share,
                                   name=name, room=room))
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
-        for key in sorted({k for r in members for k in r.context if k not in (ROOM, ROOMS, FANS, HOT, HOT_RATE, AFTER)}):
+        for key in sorted({k for r in members for k in r.context if k not in OWN_KEYS}):
             on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
             seen = [r for r in self.records if key in r.context]
             base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
@@ -531,6 +538,10 @@ class Book:
             if r.context.get(AFTER):
                 out[r.id] = r.context[AFTER]
                 continue
+            humid = _rooms(r, HUMID)
+            if len(humid) == 1 and r.duration >= SHOWER_MIN_S:
+                out[r.id] = humid.pop()
+                continue
             typical = [room for room in _active(r) if lift[room] >= 1.0]
             if not typical:
                 continue
@@ -548,17 +559,27 @@ class Book:
                 for room in _active(r):
                     counts[ROOMS][room] += 1
                 for k, v in r.context.items():
-                    if k not in (ROOM, ROOMS, FANS, HOT_RATE):
+                    if k not in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
                         counts[k][v] += 1
                 out[r.fixture] = (n + 1, counts)
         return out
 
+    def alternatives(self, rec: Record, most: int = 3) -> list[str]:
+        """The other kept fixtures a use fits as well, likeliest first: what else it could have been."""
+        kept = [f for f in self.fixtures.values() if f.confirmed and not f.ignored]
+        return [fid for fid in self._fits(rec, kept, self._profiles(kept)) if fid != rec.fixture][:most]
+
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
         """The fixture a use belongs to: the nearest it fits, or among look-alikes, the one its hints match."""
+        fits = self._fits(rec, fixtures, profiles)
+        return fits[0] if fits else None
+
+    def _fits(self, rec: Record, fixtures, profiles) -> list[str]:
+        """Every fixture a use fits, likeliest first."""
         p = rec.point
         near = [(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN]
         if len(near) <= 1:
-            return near[0][0].id if near else None
+            return [f.id for f, _ in near]
         values: dict[str, set[str]] = defaultdict(set)
         for _, counts in profiles.values():
             for k, c in counts.items():
@@ -574,13 +595,13 @@ class Book:
                 p = (rooms[room] + 1) / (n + 2)
                 s -= math.log(p if room in active else 1 - p)
             for k, v in rec.context.items():
-                if k in (ROOM, ROOMS, FANS, HOT_RATE):
+                if k in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
                     continue
                 c = counts.get(k, Counter())
                 s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))
             return s
 
-        return min(near, key=lambda fd: score(*fd))[0].id
+        return [f.id for f, _ in sorted(near, key=lambda fd: score(*fd))]
 
     def _refit(self, fixtures: list[Fixture]) -> None:
         """Each part's center and spread again, from the uses nearest it."""
@@ -625,11 +646,18 @@ class Book:
         return f"{base} {n}"
 
 
+def _rooms(rec: Record, key: str) -> set[str]:
+    v = rec.context.get(key)
+    return set(v.split(",")) if v else set()
+
+
 def _active(rec: Record) -> set[str]:
-    """The rooms active when a use started."""
-    if rec.context.get(ROOMS):
-        return set(rec.context[ROOMS].split(","))
-    return {rec.context[ROOM]} if rec.context.get(ROOM) else set()
+    """The rooms active when a use started, and those whose humidity rose."""
+    out = _rooms(rec, ROOMS) | _rooms(rec, HUMID)
+    if not out and rec.context.get(ROOM):
+        out.add(rec.context[ROOM])
+    return out
+
 
 
 def _shares(credited: dict[str, str], total: int) -> dict[str, tuple[int, float]]:
