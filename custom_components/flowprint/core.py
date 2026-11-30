@@ -42,6 +42,7 @@ from .const import (
     CONF_QUIET_FROM,
     CONF_QUIET_TO,
     CONF_ROOMS,
+    CONF_SPOTS,
     CONF_VALVE,
     CONF_WATER_HEATER,
     DEFAULT_CONTINUOUS_MINUTES,
@@ -90,7 +91,7 @@ from .engine import (
     WaterHeaterHint,
 )
 from .engine.fixtures import Part
-from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, meter_claims
+from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,7 +174,14 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
         st = hass.states.get(eid)
         unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
         heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
-    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters)
+    spots = [SpotHint(eid, sp["spot"], sp.get("within") if eid.startswith("sensor.") else None)
+             for sp in options.get(CONF_SPOTS, []) for eid in sp.get("sensors", [])
+             if not eid.startswith("sensor.") or sp.get("within")]  # (a distance sensor needs its "within")
+    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters, spots=spots)
+
+
+def spot_fixtures(options: dict[str, Any]) -> dict[str, str]:
+    return {sp["spot"]: sp["fixture"] for sp in options.get(CONF_SPOTS, []) if sp.get("fixture")}
 
 
 def appliance_meters(hass: HomeAssistant, appliances: list[str]) -> list[MeterHint]:
@@ -225,6 +233,7 @@ class Flowprint:
         self.book = Book(keep_days=KEEP_DAYS)
         self.book.inventory = dict(opts.get(CONF_INVENTORY) or {})
         self.book.meters = {h.entity_id for h in self.hints.meters}
+        self.book.spot_fixtures = spot_fixtures(dict(opts))
         self.splitter = Splitter()
         self.leaks = LeakWatch(self.book, self.settings)
         self.timelines: dict[str, Timeline] = {}
@@ -254,6 +263,7 @@ class Flowprint:
             self.book = Book.from_dict(data["book"], keep_days=KEEP_DAYS)
             self.book.inventory = dict(self.entry.options.get(CONF_INVENTORY) or {})
             self.book.meters = {h.entity_id for h in self.hints.meters}
+            self.book.spot_fixtures = spot_fixtures(dict(self.entry.options))
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
         self.history_status = "done" if self.history_done else "waiting"

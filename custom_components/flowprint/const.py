@@ -15,6 +15,7 @@ CONF_CLOSE_VALVE = "close_valve"
 CONF_CONTINUOUS_MINUTES = "continuous_minutes"
 CONF_HISTORY_DAYS = "history_days"
 CONF_WATER_HEATER = "water_heater"  # a tank's temperature sensor, for hot water
+CONF_SPOTS = "spots"  # [{spot, fixture, within, sensors: [entity ids]}]: where one fixture is, and who's there
 CONF_INVENTORY = "inventory"  # what each room has: {room: {toilet, shower, bath, faucet, appliance: count}}
 
 DEFAULT_QUIET_FROM = 0

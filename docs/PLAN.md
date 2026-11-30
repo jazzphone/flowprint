@@ -280,6 +280,16 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   kitchen faucet's: 25 of its 33 gallons on 2026-11-30; replayed, the claims came within ~10% of what the washer
   counted each day, and the faucet's day fell to 7.8 gal. CONTEXT_VERSION 3 rereads the kept uses once with it.
 
+- **0.2.18.** **Spots** (`SpotHint`, options `spots`): a place in a room where one fixture is, its fixture, and the
+  sensors that say someone is there -- a binary sensor (a camera's zone) or a distance (a radar's, within so far; 0
+  is no target). A use's context says the spots someone was at from 30 s before its start to its end (`spots`) and
+  those a distance sensor read no one at the whole time (`spots_empty`; a sensor not reporting says nothing). Scored
+  like rooms, but only over a fixture's uses that had word of the spot (its uses from before the sensors would
+  otherwise all count as "no one there"). And a rule: a use whose spot was empty isn't the spot's fixture's when it
+  fits another (`_spot_kept`), else it stays. Why: the house's fridge dispenser runs at the kitchen faucet's flow,
+  and the faucet's 640 uses outweigh a taught dispenser's one; the sink camera's zone fired around only 34% of the
+  faucet's uses (2026-11-29/30), so its silence can't rule the sink out, and a presence radar beside the sink can.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

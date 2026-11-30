@@ -90,7 +90,8 @@
           "check_kept": "Check kept fixtures",
           "teach": "Teach a fixture",
           "rooms": "Rooms and appliances",
-          "leaks": "Leak alerts"
+          "leaks": "Leak alerts",
+          "spots": "Spots (where one fixture is)"
         }
       },
       "review": {
@@ -199,6 +200,21 @@
         },
         "data_description": {
           "kind": "A small use is short and slow: a dispenser, an ice maker. A faucet is a sink or a pot filler."
+        }
+      },
+      "spots": {
+        "title": "Spots",
+        "description": "A spot is a place in a room where one fixture is, like the kitchen sink, with the sensors that say someone is there: a camera's zone, or a presence radar's distance. Water that runs while someone is at the spot counts toward its fixture. When a radar saw no one within its distance for the whole use, the water isn't that fixture's if it fits another (the fridge's dispenser beside the sink).\n\nYour spots:\n{spots}\n\nName a spot to add it or change it. Clear its sensors to remove it.",
+        "data": {
+          "spot": "Spot",
+          "fixture": "Its fixture",
+          "sensors": "Sensors that say someone is there",
+          "within": "Someone is there within"
+        },
+        "data_description": {
+          "spot": "Kitchen Sink",
+          "sensors": "A camera's zone or any on/off sensor; a distance sensor (a presence radar's moving or still distance) counts when it reads the distance below or nearer.",
+          "within": "For distance sensors, in their own unit (inches or centimeters): how near the sensor someone stands at this spot. A reading of 0 is no one."
         }
       }
     },

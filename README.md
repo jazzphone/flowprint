@@ -98,7 +98,13 @@ Setup is a few short screens. Only the first one is required.
    circuit is which? Skip it for now: after a few days,
    **Configure → Rooms and appliances** scans every power sensor against your water and lists the ones that run with
    a fixture, with the watts already filled in.
-5. **Leak alerts.**
+5. **Spots** (optional, Configure → Spots). A spot is a place in a room where one fixture is, like the kitchen sink,
+   with the sensors that say someone is there: a camera's zone, or a presence radar's moving and still distance
+   ("someone is there within" so many inches; a reading of 0 is no one). Water that runs while someone is at the
+   spot counts toward its fixture. When a radar saw no one within its distance for the whole use, the water isn't the
+   spot's fixture's if it fits another one, which is how a fridge's dispenser that runs like the kitchen faucet gets
+   its own uses. A camera can only say someone was there: its silence says nothing.
+6. **Leak alerts.**
    - **Quiet hours** are when nobody should be using much water (midnight to 5 a.m. to start).
    - **Away when** is optional: a zone (away when no one is in it, like `zone.home`), an alarm panel (away when
      armed away or vacation), or a toggle (away when on).

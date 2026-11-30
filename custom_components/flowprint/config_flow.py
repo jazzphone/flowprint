@@ -35,6 +35,7 @@ from .const import (
     CONF_QUIET_FROM,
     CONF_QUIET_TO,
     CONF_ROOMS,
+    CONF_SPOTS,
     CONF_VALVE,
     CONF_WATER_HEATER,
     DEFAULT_CONTINUOUS_MINUTES,
@@ -65,6 +66,10 @@ ROOM_FILTER = [
     {"domain": "fan"},
     {"domain": "switch"},
     {"domain": "sensor", "device_class": ["humidity"]},
+]
+SPOT_FILTER = [
+    {"domain": "binary_sensor"},
+    {"domain": "sensor", "device_class": ["distance"]},
 ]
 APPLIANCE_FILTER = [
     {"domain": "binary_sensor"},
@@ -425,7 +430,7 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._opts = {k: (list(v) if isinstance(v, list) else v) for k, v in self.config_entry.options.items()}
         self._opts[CONF_APPLIANCES] = [dict(a) for a in self.config_entry.options.get(CONF_APPLIANCES, [])]
-        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "teach", "rooms", "leaks"])
+        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "teach", "rooms", "spots", "leaks"])
 
     def _finish(self) -> ConfigFlowResult:
         return self.async_create_entry(data=self._opts)
@@ -459,6 +464,51 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             return ""
         return "\n\n**Not found yet** (Teach a fixture, from the menu):\n" + "\n".join(
             f"- {room}: {', '.join(kinds)}" for room, kinds in rows.items())
+
+    # --- spots ---
+
+    async def async_step_spots(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A spot: a place in a room where one fixture is (the kitchen sink), and the sensors that say someone is there
+        -- a camera's zone, a radar's distance. One spot a visit: name one to add it or change it; no sensors removes
+        it. Water no one was at the spot for (a radar saw no one near) isn't its fixture's, when it fits another."""
+        spots = [dict(sp) for sp in self._opts.get(CONF_SPOTS, [])]
+        kept = sorted(self._fp().kept(), key=lambda f: f.name)
+        if user_input is not None:
+            name = " ".join(str(user_input.get("spot", "")).split())
+            if not name:
+                return self.async_show_form(step_id="spots", data_schema=self._spots_schema(spots, kept, user_input),
+                                            errors={"spot": "name_needed"}, description_placeholders=self._spots_words(spots))
+            sensors = list(user_input.get("sensors") or [])
+            spots = [sp for sp in spots if sp["spot"].casefold() != name.casefold()]
+            if sensors:
+                within = user_input.get("within")
+                spots.append({"spot": name, "fixture": user_input.get("fixture") or None,
+                              "within": float(within) if within else None, "sensors": sensors})
+            self._opts[CONF_SPOTS] = spots
+            return self._finish()
+        return self.async_show_form(step_id="spots", data_schema=self._spots_schema(spots, kept, {}),
+                                    description_placeholders=self._spots_words(spots))
+
+    def _spots_schema(self, spots: list[dict], kept: list, said: dict[str, Any]) -> vol.Schema:
+        first = spots[0] if spots else {}
+        fixtures = [selector.SelectOptionDict(value=f.id, label=f.name) for f in kept]
+        return vol.Schema({
+            vol.Required("spot", description={"suggested_value": said.get("spot", first.get("spot"))}): selector.TextSelector(),
+            vol.Optional("fixture", description={"suggested_value": said.get("fixture", first.get("fixture"))}):
+                selector.SelectSelector(selector.SelectSelectorConfig(options=fixtures, mode=selector.SelectSelectorMode.DROPDOWN)),
+            vol.Optional("sensors", description={"suggested_value": said.get("sensors", first.get("sensors"))}):
+                selector.EntitySelector(selector.EntitySelectorConfig(filter=SPOT_FILTER, multiple=True)),
+            vol.Optional("within", description={"suggested_value": said.get("within", first.get("within"))}):
+                selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=1000, step="any",
+                                                                      mode=selector.NumberSelectorMode.BOX)),
+        })
+
+    def _spots_words(self, spots: list[dict]) -> dict[str, str]:
+        book = self._fp().book
+        lines = [f"- **{sp['spot']}**: {book.fixtures[sp['fixture']].name if sp.get('fixture') in book.fixtures else 'no fixture'}"
+                 f", {len(sp.get('sensors', []))} sensor{'s' if len(sp.get('sensors', [])) != 1 else ''}"
+                 + (f", within {sp['within']:g}" if sp.get("within") else "") for sp in spots]
+        return {"spots": "\n".join(lines) if lines else "None yet."}
 
     # --- teaching ---
 

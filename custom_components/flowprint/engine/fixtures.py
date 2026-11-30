@@ -13,7 +13,20 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from .hints import AFTER, FANS, HOT_RATE, HUMID, OWN_KEYS, ROOM, ROOMS, TANK_BUSY_L, TANK_BUSY_S, Hints
+from .hints import (
+    AFTER,
+    FANS,
+    HOT_RATE,
+    HUMID,
+    OWN_KEYS,
+    ROOM,
+    ROOMS,
+    SPOTS,
+    SPOTS_EMPTY,
+    TANK_BUSY_L,
+    TANK_BUSY_S,
+    Hints,
+)
 from .splitter import Use
 from .units import GPM
 
@@ -230,6 +243,9 @@ class Book:
         # the meters of appliances that count their own water (their context keys: a use one claimed says "on"); the
         # house's, set from its hints, not stored
         self.meters: set[str] = set()
+        # (0.2.18) each spot's fixture ({"Kitchen Sink": "f2"}): a use no one was at the spot for isn't that fixture's,
+        # when it fits another; the house's, set from its options, not stored
+        self.spot_fixtures: dict[str, str] = {}
         self._ids: set[str] = set()
         self._next_fixture = 1
 
@@ -723,8 +739,11 @@ class Book:
                 n, counts = out[r.fixture]
                 for room in _active(r):
                     counts[ROOMS][room] += 1
+                for key in (SPOTS, SPOTS_EMPTY):
+                    for spot in _rooms(r, key):
+                        counts[key][spot] += 1
                 for k, v in r.context.items():
-                    if k not in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
+                    if k not in _NOT_VALUES:
                         counts[k][v] += 1
                 out[r.fixture] = (n + 1, counts)
         return out
@@ -773,7 +792,7 @@ class Book:
     def _fits(self, rec: Record, fixtures, profiles) -> list[str]:
         """Every fixture a use fits, likeliest first."""
         p = rec.point
-        near = [(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN]
+        near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN], rec.context)
         if len(near) <= 1:
             return [f.id for f, _ in near]
         values = _values(profiles)
@@ -792,9 +811,19 @@ class Book:
                     default=math.inf)
             if d <= JOIN:
                 near.append((f, d))
+        near = self._spot_kept(near, context or {})
         profiles = self._profiles(kept)
         values, ctx = _values(profiles), dict(context or {})
         return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], ctx, profiles, values))][:most]
+
+    def _spot_kept(self, near: list, context: dict[str, str]) -> list:
+        """The fixtures a use fits, less any whose spot no one was at (SPOTS_EMPTY) -- unless that leaves none: a
+        radar may miss someone, and a use that fits only that fixture stays its."""
+        gone = {self.spot_fixtures[sp] for sp in _rooms_of(context, SPOTS_EMPTY) if sp in self.spot_fixtures}
+        if not gone:
+            return near
+        kept = [(f, d) for f, d in near if f.id not in gone]
+        return kept or near
 
     def _refit(self, fixtures: list[Fixture]) -> None:
         """Each part's center and spread again, from the uses nearest it."""
@@ -870,12 +899,27 @@ def _score(f: Fixture, d: float, context: dict[str, str], profiles, values) -> f
     for room in values.get(ROOMS, set()) | active:  # each room, active or not, as its uses have it
         p = (rooms[room] + 1) / (n + 2)
         s -= math.log(p if room in active else 1 - p)
+    # each spot the use's sensors said something of, someone there or no one, as its uses with word of it have it
+    # (not its uses from before the spot's sensors reported: those say nothing)
+    yes, no = counts.get(SPOTS, Counter()), counts.get(SPOTS_EMPTY, Counter())
+    there = _rooms_of(context, SPOTS)
+    for spot in there | _rooms_of(context, SPOTS_EMPTY):
+        p = (yes[spot] + 1) / (yes[spot] + no[spot] + 2)
+        s -= math.log(p if spot in there else 1 - p)
     for k, v in context.items():
-        if k in (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER):
+        if k in _NOT_VALUES:
             continue
         c = counts.get(k, Counter())
         s -= math.log((c[v] + 1) / (n + len(values[k] | {v}) + 1))
     return s
+
+
+# the context's keys that aren't a hint's value to count as is (rooms, spots and the rest each counted their own way)
+_NOT_VALUES = (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER, SPOTS, SPOTS_EMPTY)
+
+
+def _rooms_of(context: dict[str, str], key: str) -> set[str]:
+    return set(context[key].split(",")) if context.get(key) else set()
 
 
 def _context_rooms(context: dict[str, str]) -> set[str]:

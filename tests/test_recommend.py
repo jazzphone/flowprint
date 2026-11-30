@@ -670,3 +670,49 @@ def test_a_washers_own_meter_claims_its_fills_whatever_their_shape():
     assert book.meter_fixture(key) == laundry.id and rinse.fixture == laundry.id and rinse.context[key] == "on"
     book.regroup()
     assert rinse.fixture == laundry.id and flush.fixture == toilet.id and sink.fixture == faucet.id
+
+
+# --- 0.2.18: spots ------------------------------------------------------------------------------------------------------
+
+
+def test_a_spot_is_someone_there_by_a_camera_or_a_radars_distance_and_empty_only_by_a_distance():
+    from flowprint_engine.hints import SPOTS, SPOTS_EMPTY, SpotHint, Timeline
+
+    hints = Hints(spots=[SpotHint("binary_sensor.sink_camera", "Kitchen Sink"),
+                         SpotHint("sensor.radar_distance", "Kitchen Sink", within=30.0)])
+    cam, radar = Timeline(), Timeline()
+    cam.add(T0, "off")
+    radar.add(T0, "150")
+    lines = {"binary_sensor.sink_camera": cam, "sensor.radar_distance": radar}
+    assert hints.spot_context(T0 + 100, T0 + 130, lines) == {SPOTS_EMPTY: "Kitchen Sink"}  # (the radar: no one near)
+    radar.add(T0 + 200, "0")  # (0: no target)
+    assert hints.spot_context(T0 + 300, T0 + 330, lines) == {SPOTS_EMPTY: "Kitchen Sink"}
+    radar.add(T0 + 410, "22")  # someone at the sink, a little into the use
+    assert hints.spot_context(T0 + 400, T0 + 430, lines) == {SPOTS: "Kitchen Sink"}
+    radar.add(T0 + 500, "unavailable")
+    assert hints.spot_context(T0 + 560, T0 + 580, lines) == {}  # (a radar not reporting says nothing)
+    cam.add(T0 + 600, "on")
+    assert hints.spot_context(T0 + 610, T0 + 640, lines) == {SPOTS: "Kitchen Sink"}
+    assert hints.spot_context(T0 + 610, T0 + 640, {"binary_sensor.sink_camera": cam}) == {SPOTS: "Kitchen Sink"}
+
+
+def test_water_no_one_was_at_the_sink_for_goes_to_the_dispenser_beside_it():
+    from flowprint_engine.hints import SPOTS, SPOTS_EMPTY
+
+    book = Book()
+    for u in uses(60, 0.5, 30, 70):
+        book.add(u, ctx("Kitchen"))
+    book.regroup()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    rec = book.add(uses(1, 0.5, 20, 71, at=10**6)[0], ctx("Kitchen"))
+    disp = book.taught(rec.id, name="Kitchen Fridge Dispenser", kind="small")
+    book.spot_fixtures = {"Kitchen Sink": faucet.id}
+    a = book.add(uses(1, 0.5, 30, 72, at=2 * 10**6)[0], {**ctx("Kitchen"), SPOTS_EMPTY: "Kitchen Sink"})
+    b = book.add(uses(1, 0.5, 30, 73, at=2 * 10**6 + 600)[0], {**ctx("Kitchen"), SPOTS: "Kitchen Sink"})
+    c = book.add(uses(1, 0.5, 30, 74, at=2 * 10**6 + 1200)[0], ctx("Kitchen"))
+    assert (a.fixture, b.fixture, c.fixture) == (disp.id, faucet.id, faucet.id)  # (no word from the spot: the faucet)
+    assert book.guess_live(0.5 * GPM, 10, {**ctx("Kitchen"), SPOTS_EMPTY: "Kitchen Sink"})[0] == disp.id
+    wide = book.add(uses(1, 1.5, 90, 75, at=2 * 10**6 + 1800)[0], {**ctx("Kitchen"), SPOTS_EMPTY: "Kitchen Sink"})
+    book.regroup()
+    assert a.fixture == disp.id and wide.fixture != disp.id  # (a pot filled at full flow: no dispenser's)

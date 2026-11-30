@@ -865,3 +865,31 @@ async def test_an_appliances_own_water_meter_is_found_and_claims_its_fills(hass:
     hass.states.async_set("sensor.washer_water_consumption", f"{10.0 + fill.volume / GPM:.2f}", {"unit_of_measurement": "gal"})
     await hass.async_block_till_done()
     assert fill.context.get("sensor.washer_water_consumption") == "on"
+
+
+async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.18: a spot (the kitchen sink), its fixture, a camera's zone and a radar's distance."""
+    hass.states.async_set("binary_sensor.sink_camera", "off")
+    hass.states.async_set("sensor.radar_moving_distance", "150", {"unit_of_measurement": "in", "device_class": "distance"})
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    flows = hass.config_entries.options
+    r = await flows.async_init(entry.entry_id)
+    assert "spots" in r["menu_options"]
+    r = await flows.async_configure(r["flow_id"], {"next_step_id": "spots"})
+    assert r["step_id"] == "spots" and r["description_placeholders"]["spots"] == "None yet."
+    r = await flows.async_configure(r["flow_id"], {"spot": "Kitchen Sink", "fixture": "f1", "within": 30,
+                                                  "sensors": ["binary_sensor.sink_camera", "sensor.radar_moving_distance"]})
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options["spots"] == [{"spot": "Kitchen Sink", "fixture": "f1", "within": 30.0,
+                                       "sensors": ["binary_sensor.sink_camera", "sensor.radar_moving_distance"]}]
+    fp = entry.runtime_data
+    assert [(h.entity_id, h.within) for h in fp.hints.spots] == [("binary_sensor.sink_camera", None),
+                                                                ("sensor.radar_moving_distance", 30.0)]
+    assert fp.book.spot_fixtures == {"Kitchen Sink": "f1"}
+    r = await flows.async_init(entry.entry_id)
+    r = await flows.async_configure(r["flow_id"], {"next_step_id": "spots"})
+    assert "**Kitchen Sink**: Hall Toilet, 2 sensors, within 30" in r["description_placeholders"]["spots"]
+    r = await flows.async_configure(r["flow_id"], {"spot": "Kitchen Sink", "sensors": []})  # no sensors: removed
+    await hass.async_block_till_done()
+    assert entry.options["spots"] == [] and entry.runtime_data.hints.spots == []

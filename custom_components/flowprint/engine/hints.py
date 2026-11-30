@@ -48,8 +48,16 @@ AFTER_S = 30.0
 # A room is active for a use when its activity began this long before the start (s): motion sensors turn on again
 # while someone moves about, so a person in the room keeps it active.
 RECENT_S = 300.0
+# SPOTS (0.2.18): a place in a room where one fixture is (the kitchen sink), and the sensors that say someone is
+# there: a camera's zone, or a radar's distance within so far. SPOTS lists the spots someone was at from SPOT_BEFORE_S
+# before a use's start to its end; SPOTS_EMPTY those a distance sensor saw no one at the whole time (a radar reports
+# all along, so it can say no one was there; a camera's silence says little: on one house its sink zone fired for a
+# third of the sink's uses).
+SPOTS = "spots"
+SPOTS_EMPTY = "spots_empty"
+SPOT_BEFORE_S = 30.0
 # The context's own keys; every other key is an appliance's entity id.
-OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate"})
+OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY})
 # A use this long or shorter (s) is credited to the room someone left just after it: its motion stopped within STOP_S
 # of the end. A shower's room is better told by its humidity and its fan.
 SHORT_S = 180.0
@@ -98,6 +106,22 @@ class HumidityHint:
 class WaterHeaterHint:
     entity_id: str
     fahrenheit: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class SpotHint:
+    """A sensor that says someone is at a spot: on (a camera's zone, a binary sensor), or a distance this near."""
+
+    entity_id: str
+    spot: str
+    within: float | None = None  # a distance sensor: someone is there when it reads this or nearer (0: no one seen)
+
+
+def _there(state: str | None, within: float | None) -> bool:
+    if within is None:
+        return is_on(state)
+    v = _num(state)
+    return v is not None and 0 < v <= within
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,11 +267,12 @@ class Hints:
     water_heater: WaterHeaterHint | None = None
     humidity: list[HumidityHint] = field(default_factory=list)
     meters: list[MeterHint] = field(default_factory=list)
+    spots: list[SpotHint] = field(default_factory=list)
 
     @property
     def entity_ids(self) -> list[str]:
         out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances] + [h.entity_id for h in self.humidity]
-        out += [h.entity_id for h in self.meters]
+        out += [h.entity_id for h in self.meters] + [h.entity_id for h in self.spots]
         return out + [self.water_heater.entity_id] if self.water_heater else out
 
     @property
@@ -307,6 +332,27 @@ class Hints:
         for h in self.appliances:
             tl = timelines.get(h.entity_id)
             out[h.entity_id] = "on" if tl and tl.on_within(t, h.within_s, h.on_above) else "off"
+        out.update(self.spot_context(t, end if end is not None else t, timelines))
+        return out
+
+    def spot_context(self, start: float, end: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+        """The spots someone was at for a use (SPOTS), and those a distance sensor saw no one at (SPOTS_EMPTY)."""
+        there, empty = set(), set()
+        for h in self.spots:
+            line = timelines.get(h.entity_id)
+            if line is None or (first := line.state_at(start - SPOT_BEFORE_S)) is None:
+                continue  # (not reporting yet: says nothing)
+            lo = bisect.bisect_right(line.times, start - SPOT_BEFORE_S)
+            states = [first, *line.states[lo:bisect.bisect_right(line.times, end)]]
+            if any(_there(st, h.within) for st in states):
+                there.add(h.spot)
+            elif h.within is not None and all(_num(st) is not None for st in states):
+                empty.add(h.spot)
+        out = {}
+        if there:
+            out[SPOTS] = ",".join(sorted(there))
+        if empty - there:
+            out[SPOTS_EMPTY] = ",".join(sorted(empty - there))
         return out
 
     def active_rooms(self, t: float, timelines: dict[str, Timeline], fans_only: bool = False) -> set[str]:
@@ -372,6 +418,7 @@ class Hints:
             if self.water_heater else None,
             "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
             "meters": [{"entity_id": h.entity_id, "name": h.name, "to_liters": h.to_liters} for h in self.meters],
+            "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within} for h in self.spots],
             "appliances": [
                 {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above, "within_s": h.within_s}
                 for h in self.appliances
