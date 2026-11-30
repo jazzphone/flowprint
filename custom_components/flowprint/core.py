@@ -60,6 +60,10 @@ from .const import (
     SIGNAL_UPDATE,
     STORE_VERSION,
     TEACH_APPLIANCE_MAX_MIN,
+    TEACH_FALL_HOLD_S,
+    TEACH_FALL_LPM,
+    TEACH_FALL_SHARE,
+    TEACH_FALL_STILL_LPM,
     TEACH_RISE_LPM,
     TEACH_START_SLACK_S,
     TEACH_WAIT_MIN,
@@ -289,11 +293,34 @@ class Flowprint:
     def _feed(self, reading: Reading, report: bool = False) -> None:
         if report:  # keeps a steady run from looking like a lost sensor; adds no change of its own
             self.splitter.touch(reading.t)
+            # (a lesson's water settled at a trickle: the meter repeats the same reading, which comes as a report)
+            if self._lesson_fell(reading) and (run := self.splitter.cut(reading.t)) is not None:
+                self._take_run(run)
+                self.live_changed(reading.t)
             return
         self.teach_started(reading.t)  # (the lesson's water: watched with every reading, the walk-through open or not)
         if (run := self.splitter.feed(reading)) is not None:
             self._take_run(run)
+        elif self._lesson_fell(reading) and (run := self.splitter.cut(reading.t)) is not None:
+            self._take_run(run)  # (the lesson's water stopped, the meter not at 0: its use ends here)
         self.live_changed(reading.t)
+
+    def _lesson_fell(self, reading: Reading) -> bool:
+        """A one-use lesson whose water started has settled back near where the meter stood before it, and held there
+        TEACH_FALL_HOLD_S without falling further."""
+        tc = self.teaching
+        if tc is None or not tc["once"] or tc["started_at"] is None or reading.flow is None or not self.splitter.running:
+            return False
+        tc["peak"] = peak = max(tc.get("peak", 0.0), reading.flow)
+        near = tc["floor"] + max(TEACH_FALL_LPM, TEACH_FALL_SHARE * (peak - tc["floor"]))
+        if peak < tc["floor"] + TEACH_RISE_LPM or reading.flow > near:
+            tc.pop("fell", None)
+            return False
+        fell = tc.get("fell")
+        if fell is None or reading.flow < fell[1] - TEACH_FALL_STILL_LPM:  # (still falling: the meter's fade)
+            tc["fell"] = (reading.t, reading.flow)
+            return False
+        return reading.t - fell[0] >= TEACH_FALL_HOLD_S
 
     # --- running now ---
 

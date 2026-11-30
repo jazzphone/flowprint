@@ -126,6 +126,19 @@ class Splitter:
         a, _, level = _stretches(settle(x))[-1]
         return Live(start=start, level=level, level_since=start + a)
 
+    def cut(self, t: float) -> Run | None:
+        """End the open run here, as if the flow had reached zero, and go on with what still flows as a new run: a
+        lesson's water has stopped while something else keeps the meter above zero (its slow fade, an ice maker)."""
+        if not self._readings:
+            return None
+        last = self._readings[-1]
+        readings, self._readings = self._readings, []
+        run = split(readings, t, lost=False)
+        if last.flow and last.flow > 0:
+            self._readings = [Reading(t, last.flow)]
+        self._before = None
+        return run
+
     def finish(self, t: float) -> Run | None:
         """Close a run still open (Home Assistant stopping), as lost."""
         return self._close(t, lost=True) if self._readings else None

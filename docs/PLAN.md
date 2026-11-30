@@ -246,6 +246,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   recommended (a removed dehumidifier's key, left in older uses, had been offered as a faucet's name). The kept uses are
   reread once for the new rules (CONTEXT_VERSION).
 
+- **0.2.15.** A lesson ends when its water has settled back near where the meter stood before it (within a fifth of
+  its rise, held 12 s without falling further), not only when the meter reads 0: on the house it read 0.1 gal/min
+  after the water was off, and the lesson never ended. The splitter cuts the use there (`Splitter.cut`) and goes on with
+  what still flows as a run of its own; a flow still falling is the meter's fade, which ends at 0 as before.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

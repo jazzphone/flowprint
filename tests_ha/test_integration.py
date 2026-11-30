@@ -740,3 +740,19 @@ async def test_the_walk_through_moves_on_by_itself_as_the_page_sees_it(hass: Hom
     assert "0.6 gal/min" in readings and "0.0 gal/min" in readings, readings  # the reading moved on screen
     counts = [p["seconds"] for s, p in frames if s == "teach_hold"]
     assert len(set(counts)) > 1, counts  # and the countdown did
+
+
+async def test_a_lesson_ends_when_its_water_falls_back_though_the_meter_never_reads_zero(hass: HomeAssistant, hass_storage, freezer) -> None:
+    """The house, 2026-11-30: the water off, the meter kept reading 0.1 gal/min, and the lesson never ended."""
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    fp = entry.runtime_data
+    taught = async_capture_events(hass, "flowprint_taught")
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Hall Sink", "kind": "faucet"}, blocking=True)
+    for value in [0.3, 0.6] + [0.65] * 6 + [0.4, 0.2, 0.1] + [0.1] * 4:  # on, steady, off: the meter stays at 0.1
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    (ev,) = taught
+    assert ev.data["fixture"] == "Hall Sink" and ev.data["uses"] == 1 and fp.teaching is None
+    assert 0.5 * 3.785 < ev.data["flow_lpm"] < 0.75 * 3.785, ev.data  # the sink's flow, not the trickle's
+    assert fp.splitter.running  # the trickle goes on, a run of its own

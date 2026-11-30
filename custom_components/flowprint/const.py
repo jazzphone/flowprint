@@ -56,6 +56,14 @@ TEACH_WAIT_MIN = 2
 TEACH_RISE_LPM = 0.4
 # The use a lesson learns starts no earlier than this before the rise was seen (s): the meter reports every few seconds.
 TEACH_START_SLACK_S = 20.0
+# A lesson's water has stopped when the flow has settled back, for TEACH_FALL_HOLD_S without falling further, to within
+# TEACH_FALL_SHARE of its rise (or TEACH_FALL_LPM, if more) above where the meter stood before it: the meter may never
+# read 0 after it (a slow fade, an ice maker), and the lesson would never end. A flow still falling is the meter's own
+# fade to 0, which ends the use the usual way.
+TEACH_FALL_LPM = 0.2
+TEACH_FALL_SHARE = 0.2
+TEACH_FALL_HOLD_S = 12.0
+TEACH_FALL_STILL_LPM = 0.05
 TEACH_APPLIANCE_MAX_MIN = 240
 
 SIGNAL_UPDATE = "flowprint_update"  # the uses, fixtures or alerts changed
