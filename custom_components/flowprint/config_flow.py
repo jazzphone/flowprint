@@ -90,6 +90,7 @@ TEACH_HOW = {
     "other": "the way you usually do",
 }
 TEACH_OFF_WAIT_S = 600
+VERIFY_PER_VISIT = 10
 
 # Teach a fixture's "Something else": its kinds (an appliance is taught from its own kept fixture)
 TEACH_OTHER = "other|"
@@ -430,7 +431,8 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._opts = {k: (list(v) if isinstance(v, list) else v) for k, v in self.config_entry.options.items()}
         self._opts[CONF_APPLIANCES] = [dict(a) for a in self.config_entry.options.get(CONF_APPLIANCES, [])]
-        return self.async_show_menu(step_id="init", menu_options=["review", "check_kept", "teach", "rooms", "spots", "leaks"])
+        return self.async_show_menu(step_id="init",
+                                    menu_options=["review", "verify", "check_kept", "teach", "rooms", "spots", "leaks"])
 
     def _finish(self) -> ConfigFlowResult:
         return self.async_create_entry(data=self._opts)
@@ -464,6 +466,89 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             return ""
         return "\n\n**Not found yet** (Teach a fixture, from the menu):\n" + "\n".join(
             f"- {room}: {', '.join(kinds)}" for room, kinds in rows.items())
+
+    # --- verify uses ---
+
+    async def async_step_verify(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The uses Flowprint is least sure of, one at a time: which fixture was it? Each answer keeps the use there and
+        teaches the fixture (its shape, its rooms, its times). VERIFY_PER_VISIT a visit, least sure first."""
+        fp = self._fp()
+        book = fp.book
+        if user_input is None:
+            self._vq = book.to_verify(dt_util.utcnow().timestamp(), VERIFY_PER_VISIT, skip=fp.verify_skipped)
+            self._vdone = 0
+            if not self._vq:
+                return self.async_abort(reason="nothing_to_verify")
+        else:
+            rec, _ = self._vq[0]
+            choice = user_input.get("choice", "skip")
+            if choice == "other":
+                return await self.async_step_verify_other()
+            self._verified(rec, choice)
+        return self._verify_next()
+
+    async def async_step_verify_other(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Something else: any kept fixture."""
+        fp = self._fp()
+        if user_input is not None:
+            rec, _ = self._vq[0]
+            self._verified(rec, f"fid:{user_input['fixture']}")
+            return self._verify_next()
+        kept = sorted(fp.kept(), key=lambda f: f.name)
+        schema = vol.Schema({vol.Required("fixture"): selector.SelectSelector(selector.SelectSelectorConfig(
+            options=[selector.SelectOptionDict(value=f.id, label=f.name) for f in kept],
+            mode=selector.SelectSelectorMode.DROPDOWN))})
+        return self.async_show_form(step_id="verify_other", data_schema=schema,
+                                    description_placeholders=self._verify_words(*self._vq[0]))
+
+    def _verified(self, rec, choice: str) -> None:
+        fp = self._fp()
+        self._vq.pop(0)
+        if choice == "skip":
+            fp.verify_skipped.add(rec.id)
+            return
+        fid = None if choice == "none" else choice.removeprefix("fid:")
+        if fid is not None and fid not in fp.book.fixtures:
+            return
+        fp.book.relabel(rec.id, fid)
+        self._vdone += 1
+        self._saved()
+
+    def _verify_next(self) -> ConfigFlowResult:
+        book = self._fp().book
+        self._vq = [(r, ids) for r, ids in self._vq if any(x.id == r.id and not x.pinned for x in book.records)]
+        if not self._vq:
+            return self.async_abort(reason="verified", description_placeholders={"count": str(self._vdone)})
+        rec, ids = self._vq[0]
+        options = [selector.SelectOptionDict(value=f"fid:{ids[0]}", label=f"Yes, {book.fixtures[ids[0]].name}")]
+        options += [selector.SelectOptionDict(value=f"fid:{fid}", label=book.fixtures[fid].name) for fid in ids[1:]
+                    if fid in book.fixtures]
+        options += [selector.SelectOptionDict(value="other", label="Something else…"),
+                    selector.SelectOptionDict(value="none", label="Not a fixture (no water I know of)"),
+                    selector.SelectOptionDict(value="skip", label="Not sure: skip it")]
+        schema = vol.Schema({vol.Required("choice", default=options[0]["value"]): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="verify", data_schema=schema,
+                                    description_placeholders=self._verify_words(rec, ids))
+
+    def _verify_words(self, rec, ids: list[str]) -> dict[str, str]:
+        book = self._fp().book
+        gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
+        k, unit = (1 / GPM, "gal") if gal else (1.0, "L")
+        local = dt_util.as_local(dt_util.utc_from_timestamp(rec.start))
+        hour = local.strftime("%I:%M %p").lstrip("0")
+        secs = round(rec.duration)
+        length = f"{secs} s" if secs < 120 else f"{secs // 60} min {secs % 60} s"
+        where = rec.context.get("room")
+        names = [book.fixtures[f].name for f in ids if f in book.fixtures]
+        return {
+            "position": f"{self._vdone + 1} of {self._vdone + len(self._vq)}",
+            "fixture": names[0] if names else "?",
+            "when": f"{local.strftime('%A, %B')} {local.day} at {hour}",
+            "amount": f"{rec.volume * k:.2f} {unit} over {length}, {rec.flow * k:.2f} {unit}/min",
+            "where": f" Someone was in the {where}." if where else "",
+            "others": ", ".join(names[1:]) or "nothing else",
+        }
 
     # --- spots ---
 

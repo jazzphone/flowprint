@@ -91,7 +91,8 @@
           "teach": "Teach a fixture",
           "rooms": "Rooms and appliances",
           "leaks": "Leak alerts",
-          "spots": "Spots (where one fixture is)"
+          "spots": "Spots (where one fixture is)",
+          "verify": "Verify uses (least sure first)"
         }
       },
       "review": {
@@ -216,6 +217,20 @@
           "sensors": "A camera's zone or any on/off sensor; a distance sensor (a presence radar's moving or still distance) counts when it reads the distance below or nearer.",
           "within": "For distance sensors, in their own unit (inches or centimeters): how near the sensor someone stands at this spot. A reading of 0 is no one."
         }
+      },
+      "verify": {
+        "title": "{position}: {fixture}?",
+        "description": "**{when}**: {amount}.{where}\n\nFlowprint thinks it was **{fixture}**, and it could also be {others}. These are the uses it's least sure of; each answer keeps the use where it belongs and teaches the fixture its shape, its rooms and its times.",
+        "data": {
+          "choice": "It was"
+        }
+      },
+      "verify_other": {
+        "title": "{position}: which fixture?",
+        "description": "**{when}**: {amount}.{where}",
+        "data": {
+          "fixture": "Fixture"
+        }
       }
     },
     "error": {
@@ -232,7 +247,9 @@
       "teach_nothing": "No water ran for **{what}** within 2 minutes, so Flowprint learned nothing. Teach it again when you're ready.",
       "taught_kept": "**{what}** learned. Uses like it go to {what} from now on.",
       "teach_forgotten": "Forgotten: that wasn't **{what}**. Teach it again when the house is quiet.",
-      "taught_same": "Made one: the lesson is **{what}**'s now, and its uses like it too."
+      "taught_same": "Made one: the lesson is **{what}**'s now, and its uses like it too.",
+      "nothing_to_verify": "Nothing to verify right now: Flowprint is sure of every recent use it could mix up.",
+      "verified": "Thanks: {count} uses verified. Flowprint learned from each one. Come back any time for the next ones it's least sure of."
     },
     "progress": {
       "teach_on": "**Turn on {what} now**, {how}, and nothing else.\n\nFlowprint reads **{reading}**: it starts as soon as the water does (it waits up to 2 minutes).",

@@ -300,6 +300,18 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   changes). Replayed: three moves the first round, then at most one a round among the upstairs bathroom faucets, whose
   motion sensors overlap, settling to none.
 
+- **0.2.20.** Three ways Flowprint learns more by itself. **The use's room settles look-alikes** (`_room_kept`): of
+  kept fixtures of one kind, each named for a room, that a use fits, the one named for its room (a flush just before,
+  the one humid room for a long use, else the room someone was in) -- as it comes in, not pinned; the other stays an
+  alternative. On the house's book it moved 113 of 1,431 uses (53 kitchen-faucet uses with someone in the Master
+  Bathroom to its faucet) and one of Check's three standing moves went away. **Habits** (`Hints.habits`): part of the
+  day (night 0-5, early 5-8, morning 8-12, afternoon 12-17, evening 17-21, late 21-24), weekday or weekend, people
+  home (every person.*), as hints scored like any other; replayed they moved 35 uses, and say the dishwasher runs in
+  the evening (78%), both showers early and in the morning, the kitchen sink in the afternoon and evening. **Verify
+  uses** (`Book.to_verify`, Configure): the recent uses another kept fixture scores within VERIFY_GAP (2.0, about 7
+  to 1) of the chosen one, least sure first, ten a visit; each answer pins the use (active learning). On the house:
+  362 of 1,306 uses in 14 days were that unsure, mostly sinks between the kitchen and the bathrooms.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

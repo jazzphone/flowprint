@@ -228,6 +228,8 @@ def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
                 for s in book.suggestions(f.id, fp.hints)
             ],
             "recent": [use(r) for r in rs[-recent:]] if recent else [],
+            # (0.2.20) when its uses come: shares by part of the day, weekday or weekend, and people home
+            "habits": book.habits(f.id),
         })
     out.sort(key=lambda f: -f["total_l"])
     left = sorted(book.unsorted(), key=lambda r: r.start)
@@ -241,4 +243,7 @@ def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
                    "certain": a.certain, "fixture_id": a.fixture} for a in fp.leaks.active.values()],
         # what a person said a room has that no kept fixture is yet (Configure -> Rooms: what's in each room)
         "not_found": book.not_found(),
+        # (0.2.20) the recent uses Flowprint is least sure of, least sure first, each with what it could be
+        "to_verify": [{**use(r), "fixture_id": ids[0], "alternatives": ids[1:]}
+                      for r, ids in book.to_verify(dt_util.utcnow().timestamp(), 10, skip=fp.verify_skipped)],
     }

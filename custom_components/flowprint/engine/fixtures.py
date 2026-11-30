@@ -15,16 +15,19 @@ from dataclasses import asdict, dataclass, field
 
 from .hints import (
     AFTER,
+    DAY,
     FANS,
     HOT_RATE,
     HUMID,
     OWN_KEYS,
+    PEOPLE,
     ROOM,
     ROOMS,
     SPOTS,
     SPOTS_EMPTY,
     TANK_BUSY_L,
     TANK_BUSY_S,
+    WHEN,
     Hints,
 )
 from .splitter import Use
@@ -82,6 +85,12 @@ ADOPT_ROOM_SHARE = 0.5
 # washer-dryer's rinse fills, 2.5 gal/min for 2 minutes, had gone to the kitchen faucet: 25 of its 33 gallons one day).
 # Its meter is the kept appliance most of whose claimed uses it holds, once it holds this many.
 METER_MIN_USES = 3
+# VERIFY (0.2.20): the uses to ask a person about first are those Flowprint is least sure of -- another kept fixture
+# scores within VERIFY_GAP of the one it chose (log-odds: about 7 to 1) -- least sure first, from the last VERIFY_DAYS.
+# Each answer pins the use where it belongs, and the fixtures' shapes and habits learn from it (active learning: the
+# answers that teach the most are asked for first).
+VERIFY_GAP = 2.0
+VERIFY_DAYS = 14
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
 
@@ -758,7 +767,8 @@ class Book:
     def alternatives(self, rec: Record, most: int = 3) -> list[str]:
         """The other kept fixtures a use fits as well, likeliest first: what else it could have been."""
         kept = [f for f in self.fixtures.values() if f.confirmed and not f.ignored]
-        return [fid for fid in self._fits(rec, kept, self._profiles(kept)) if fid != rec.fixture][:most]
+        # (a look-alike of another room's still: the room sensor may have been wrong)
+        return [fid for fid in self._fits(rec, kept, self._profiles(kept), by_room=False) if fid != rec.fixture][:most]
 
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
         """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
@@ -796,14 +806,51 @@ class Book:
                 moved.append(r)
         return moved
 
-    def _fits(self, rec: Record, fixtures, profiles) -> list[str]:
-        """Every fixture a use fits, likeliest first."""
+    def _fits(self, rec: Record, fixtures, profiles, by_room: bool = True) -> list[str]:
+        """Every fixture a use fits, likeliest first (by_room: the use's room settles look-alikes, `_room_kept`)."""
         p = rec.point
         near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN], rec.context)
+        if by_room:
+            near = self._room_kept(near, rec)
         if len(near) <= 1:
             return [f.id for f, _ in near]
         values = _values(profiles)
         return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], rec.context, profiles, values))]
+
+    def to_verify(self, now: float, most: int = 10, skip: set[str] | None = None) -> list[tuple[Record, list[str]]]:
+        """The recent uses Flowprint is least sure of, least sure first: each with the kept fixtures it could be, the
+        one it chose first. Not a use a person placed, nor one an appliance's own meter claimed."""
+        kept = [f for f in self.fixtures.values() if f.confirmed and not f.ignored]
+        profiles = self._profiles(kept)
+        values = _values(profiles)
+        found = []
+        for r in self.records:
+            if r.pinned or r.start < now - VERIFY_DAYS * 86400 or (skip and r.id in skip) or any(
+                    r.context.get(k) == "on" for k in self.meters):
+                continue
+            near = [(f, f.distance(r.point)) for f in kept if f.distance(r.point) <= JOIN]
+            if len(near) < 2:
+                continue
+            scored = sorted((_score(f, d, r.context, profiles, values), f.id) for f, d in near)
+            own = r.fixture if any(fid == r.fixture for _, fid in scored) else scored[0][1]
+            mine = next(sc for sc, fid in scored if fid == own)
+            gap = min(sc for sc, fid in scored if fid != own) - mine
+            if gap < VERIFY_GAP:
+                found.append((gap, r.start, r, [own, *[fid for _, fid in scored if fid != own][:3]]))
+        found.sort(key=lambda x: (x[0], -x[1]))
+        return [(r, ids) for _, _, r, ids in found[:most]]
+
+    def habits(self, fid: str) -> dict[str, dict[str, float]]:
+        """When a fixture's uses come: the share of them in each part of the day, on weekdays and weekends, and with
+        how many people home (of its uses that say)."""
+        out: dict[str, dict[str, float]] = {}
+        uses = self.uses_of(fid)
+        for key in (WHEN, DAY, PEOPLE):
+            c = Counter(r.context[key] for r in uses if r.context.get(key))
+            total = sum(c.values())
+            if total:
+                out[key] = {v: round(n / total, 3) for v, n in c.most_common()}
+        return out
 
     def guess_live(self, flow: float, elapsed: float, context: dict[str, str] | None = None, most: int = 4) -> list[str]:
         """The kept fixtures a use still running could be, likeliest first: water flowing at `flow` (L/min) for
@@ -822,6 +869,32 @@ class Book:
         profiles = self._profiles(kept)
         values, ctx = _values(profiles), dict(context or {})
         return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], ctx, profiles, values))][:most]
+
+    def _room_kept(self, near: list, rec: Record) -> list:
+        """(0.2.20) Of look-alikes -- kept fixtures of one kind, each named for its room, that a use fits alike -- the
+        one named for the use's room: its room decides, as the use comes in, what Check kept fixtures would otherwise
+        offer to move later. Its room: a toilet's flush just before, else the one room whose humidity rose for a long
+        use, else the room someone was in. Nothing is pinned: a better word later moves it again."""
+        if len(near) <= 1 or not (room := _use_room(rec)):
+            return near
+        pre = room.casefold() + " "
+        mine = {f.kind for f, _ in near if f.confirmed and not f.ignored and f.name.casefold().startswith(pre)}
+        if not mine:
+            return near
+        rooms = self._room_names()
+        return [(f, d) for f, d in near if not (
+            f.confirmed and f.kind in mine and not f.name.casefold().startswith(pre)
+            and any(f.name.casefold().startswith(r.casefold() + " ") for r in rooms))]
+
+    def _room_names(self) -> set[str]:
+        """The rooms the house's uses and its inventory know (kept until the uses change)."""
+        n = len(self.records)
+        if getattr(self, "_rooms_at", None) != n:
+            names = set(self.inventory)
+            for r in self.records:
+                names |= _active(r)
+            self._rooms_cache, self._rooms_at = names, n
+        return self._rooms_cache
 
     def _spot_kept(self, near: list, context: dict[str, str]) -> list:
         """The fixtures a use fits, less any whose spot no one was at (SPOTS_EMPTY) -- unless that leaves none: a
@@ -956,6 +1029,17 @@ def _context_rooms(context: dict[str, str]) -> set[str]:
     if not out and context.get(ROOM):
         out.add(context[ROOM])
     return out
+
+
+def _use_room(rec: Record) -> str | None:
+    """The room a use was in, as surely as the hints say: a kept toilet's flush just before, the one room whose
+    humidity rose for a use as long as a shower, or the room someone was in."""
+    if rec.context.get(AFTER):
+        return rec.context[AFTER]
+    humid = _rooms(rec, HUMID)
+    if len(humid) == 1 and rec.duration >= SHOWER_MIN_S:
+        return next(iter(humid))
+    return rec.context.get(ROOM) or None
 
 
 def _rooms(rec: Record, key: str) -> set[str]:

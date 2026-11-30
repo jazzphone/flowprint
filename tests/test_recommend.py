@@ -736,3 +736,52 @@ def test_water_no_one_was_at_the_sink_for_goes_to_the_dispenser_beside_it():
     wide = book.add(uses(1, 1.5, 90, 75, at=2 * 10**6 + 1800)[0], {**ctx("Kitchen"), SPOTS_EMPTY: "Kitchen Sink"})
     book.regroup()
     assert a.fixture == disp.id and wide.fixture != disp.id  # (a pot filled at full flow: no dispenser's)
+
+
+# --- 0.2.20: rooms settle look-alikes, habits, and what to verify --------------------------------------------------------
+
+
+def test_the_uses_room_settles_two_look_alike_faucets_as_it_comes_in():
+    book = Book()
+    for i, u in enumerate(uses(60, 0.6, 30, 80)):
+        book.add(u, ctx("Kitchen" if i % 2 else "Hall Bath"))
+    book.regroup()
+    faucet = by_kind(book, "faucet")
+    hall = book.split_by_room(faucet.id)
+    kitchen, bath = sorted(hall, key=lambda f: f.name)[1], sorted(hall, key=lambda f: f.name)[0]
+    assert (kitchen.name, bath.name) == ("Kitchen Faucet", "Hall Bath Faucet")
+    for i, u in enumerate(uses(10, 0.6, 30, 81, at=10**6)):
+        rec = book.add(u, ctx("Hall Bath" if i % 2 else "Kitchen"))
+        assert rec.fixture == (bath.id if i % 2 else kitchen.id)
+        assert book.alternatives(rec) == [kitchen.id if i % 2 else bath.id]  # (still offered: the sensor may be wrong)
+
+
+def test_habits_are_a_uses_part_of_the_day_its_day_and_the_people_home():
+    from flowprint_engine.hints import DAY, PEOPLE, WHEN
+
+    hints = Hints(people=["person.a", "person.b"], timezone="America/New_York")
+    a, b = Timeline(), Timeline()
+    a.add(T0, "home")
+    b.add(T0, "not_home")
+    t = 946818000.0  # 2000-01-02 08:00 New York, a Sunday
+    assert hints.habits(t, {"person.a": a, "person.b": b}) == {WHEN: "morning", DAY: "weekend", PEOPLE: "1"}
+    assert hints.habits(t + 86400 - 3 * 3600, {}) == {WHEN: "early", DAY: "weekday"}  # Monday 05:00, no one said
+    assert Hints().habits(t, {}) == {}
+
+
+def test_what_to_verify_is_the_uses_flowprint_is_least_sure_of():
+    from flowprint_engine.hints import WHEN
+
+    book = Book()
+    for i, u in enumerate(uses(60, 0.6, 30, 82)):
+        book.add(u, {**ctx("Kitchen" if i % 2 else "Hall Bath"), WHEN: "evening" if i % 2 else "morning"})
+    book.regroup()
+    kitchen, bath = sorted(book.split_by_room(by_kind(book, "faucet").id), key=lambda f: f.name, reverse=True)
+    sure = book.add(uses(1, 0.6, 30, 83, at=10**6)[0], {**ctx("Kitchen"), WHEN: "evening"})
+    unsure = book.add(uses(1, 0.6, 30, 84, at=10**6 + 600)[0], {})  # (no room said, no time: a coin toss)
+    out = book.to_verify(T0 + 10**6 + 3600)
+    assert out and out[0][0] is unsure and set(out[0][1]) == {kitchen.id, bath.id}
+    assert all(r is not sure for r, _ in out)
+    book.relabel(unsure.id, bath.id)
+    assert all(r is not unsure for r, _ in book.to_verify(T0 + 10**6 + 3600))
+    assert book.habits(kitchen.id)[WHEN] == {"evening": 1.0}

@@ -893,3 +893,45 @@ async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: Ho
     r = await flows.async_configure(r["flow_id"], {"spot": "Kitchen Sink", "sensors": []})  # no sensors: removed
     await hass.async_block_till_done()
     assert entry.options["spots"] == [] and entry.runtime_data.hints.spots == []
+
+
+async def test_verify_uses_asks_about_the_least_sure_and_learns_each_answer(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.20: Configure -> Verify uses, one at a time, least sure first."""
+    book = Book()
+    now = dt_util.utcnow().timestamp()
+    rng = random.Random(5)
+    for i in range(60):  # two faucets that run alike, a kitchen's and a hall bath's
+        start = now - 86400 * 5 + i * 3600
+        flow, dur = 0.6 * GPM * rng.uniform(0.96, 1.04), 30 * rng.uniform(0.92, 1.08)
+        room = "Kitchen" if i % 2 else "Hall Bath"
+        book.add(Use(start=start, end=start + dur, flow=flow, peak=flow, volume=flow * dur / 60), {"room": room, "rooms": room})
+    book.regroup()
+    (faucet,) = book.fixtures.values()
+    book.split_by_room(faucet.id)
+    for i in range(3):  # three it can't tell: no room said
+        start = now - 3600 * (i + 1)
+        book.add(Use(start=start, end=start + 30, flow=0.6 * GPM, peak=0.6 * GPM, volume=0.3 * GPM), {})
+    entry = await setup(hass, hass_storage, {"version": 1, "minor_version": 1, "key": f"{DOMAIN}.{ENTRY_ID}",
+                                             "data": {"book": book.to_dict(), "history_done": True}})
+    fp = entry.runtime_data
+    flows = hass.config_entries.options
+    r = await flows.async_init(entry.entry_id)
+    assert "verify" in r["menu_options"]
+    r = await flows.async_configure(r["flow_id"], {"next_step_id": "verify"})
+    assert r["step_id"] == "verify" and r["description_placeholders"]["position"].startswith("1 of ")
+    labels = [o["label"] for o in r["data_schema"].schema["choice"].config["options"]]
+    assert labels[0].startswith("Yes, ") and labels[-3:] == ["Something else…", "Not a fixture (no water I know of)", "Not sure: skip it"]
+    first = fp.book.to_verify(dt_util.utcnow().timestamp(), 10)[0][0]
+    other = r["data_schema"].schema["choice"].config["options"][1]["value"]
+    r = await flows.async_configure(r["flow_id"], {"choice": other})
+    assert first.pinned and first.fixture == other.removeprefix("fid:")
+    r = await flows.async_configure(r["flow_id"], {"choice": "skip"})
+    r = await flows.async_configure(r["flow_id"], {"choice": "other"})
+    assert r["step_id"] == "verify_other"
+    r = await flows.async_configure(r["flow_id"], {"fixture": other.removeprefix("fid:")})
+    while r.get("step_id") == "verify":
+        r = await flows.async_configure(r["flow_id"], {"choice": "skip"})
+    assert r["type"] is FlowResultType.ABORT and r["reason"] == "verified" and r["description_placeholders"]["count"] == "2"
+    assert len(fp.verify_skipped) >= 1
+    report = await hass.services.async_call(DOMAIN, "get_fixtures", {}, blocking=True, return_response=True)
+    assert "habits" in report["fixtures"][0] and isinstance(report["to_verify"], list)

@@ -177,7 +177,13 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
     spots = [SpotHint(eid, sp["spot"], sp.get("within") if eid.startswith("sensor.") else None)
              for sp in options.get(CONF_SPOTS, []) for eid in sp.get("sensors", [])
              if not eid.startswith("sensor.") or sp.get("within")]  # (a distance sensor needs its "within")
-    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters, spots=spots)
+    # (everyone, from the registry so they're there while Home Assistant starts; no setting)
+    from homeassistant.helpers import entity_registry as er
+
+    people = sorted({e.entity_id for e in er.async_get(hass).entities.values() if e.domain == "person"}
+                    | set(hass.states.async_entity_ids("person")))
+    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters, spots=spots,
+                 people=people, timezone=hass.config.time_zone)
 
 
 def spot_fixtures(options: dict[str, Any]) -> dict[str, str]:
@@ -252,6 +258,7 @@ class Flowprint:
         # uses, liters, seconds, clean}); and what the last teaching learned
         self.teaching: dict[str, Any] | None = None
         self.last_taught: dict[str, Any] | None = None
+        self.verify_skipped: set[str] = set()  # uses a person skipped on Verify uses (not asked again until a restart)
         self._lesson: dict[str, Any] | None = None  # the last teaching, for forget_lesson
         self.listeners: list[Callable[[], None]] = []
 

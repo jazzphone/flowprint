@@ -255,6 +255,22 @@ that follows as that fixture: a new one is kept straight away. For an appliance,
 in the next 90 minutes (or the minutes you give) is its, until `flowprint.stop_teaching`. `flowprint_taught` fires
 when it's done, with what it learned, and `clean: false` if something else ran at the same time (run it again).
 
+### Verify uses: Flowprint asks about the ones it's least sure of
+
+**Configure → Verify uses** shows the recent uses Flowprint is least sure of, one at a time, least sure first: when it
+was, how much and how long, which room someone was in, and what Flowprint thinks it was, with what else it could be.
+Pick the fixture it was (or *Something else*, *Not a fixture*, or *Not sure: skip it*). Each answer keeps that use
+where it belongs and teaches the fixture its shape, its rooms and its times, so the answers that teach the most are
+asked for first. `flowprint.get_fixtures` lists the same uses (`to_verify`).
+
+**What Flowprint learns on its own.** Every use is sorted by its shape and by what's known of it: the rooms someone
+was in, a spot, its hot water, a fan, humidity, an appliance's own meter, and (0.2.20) its **part of the day**,
+**weekday or weekend**, and **how many people were home** (every `person.*`, no setting). Each fixture's uses teach
+it how often each of those comes, so a shower at 7 on a weekday and a bath on a Saturday night each lean the right
+way. Two fixtures of one kind that run alike, each named for its room, are told apart by the use's room as it comes
+in. `flowprint.get_fixtures` gives each fixture's `habits`: its share of uses by part of the day, by weekday or
+weekend, and by people home.
+
 ### Tell Flowprint when it's wrong
 
 Every use you put right is one Flowprint learns from: the room sensors, hot water and humidity of that use now count

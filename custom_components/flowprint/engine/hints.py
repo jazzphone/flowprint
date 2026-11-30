@@ -26,8 +26,10 @@ rooms whose humidity rose).
 from __future__ import annotations
 
 import bisect
+import datetime as dt
 import math
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 
 ROOM = "room"
 ROOMS = "rooms"
@@ -56,8 +58,16 @@ RECENT_S = 300.0
 SPOTS = "spots"
 SPOTS_EMPTY = "spots_empty"
 SPOT_BEFORE_S = 30.0
+# HABITS (0.2.20): when a use started, by the house's clock -- its part of the day (WHEN, PARTS_OF_DAY: the hour each
+# begins) and whether a weekday or the weekend (DAY) -- and how many of its people were home (PEOPLE: "0", "1", "2",
+# "3+"; a person.* entity's state "home"). Each is a hint like any other: a fixture's uses say how often each value
+# comes, and a use is likelier the fixture whose uses it's like (a shower at 7 on a weekday, a bath on a weekend night).
+WHEN = "when"
+DAY = "day"
+PEOPLE = "people"
+PARTS_OF_DAY = ((0, "night"), (5, "early"), (8, "morning"), (12, "afternoon"), (17, "evening"), (21, "late"))
 # The context's own keys; every other key is an appliance's entity id.
-OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY})
+OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY, WHEN, DAY, PEOPLE})
 # A use this long or shorter (s) is credited to the room someone left just after it: its motion stopped within STOP_S
 # of the end. A shower's room is better told by its humidity and its fan.
 SHORT_S = 180.0
@@ -268,11 +278,13 @@ class Hints:
     humidity: list[HumidityHint] = field(default_factory=list)
     meters: list[MeterHint] = field(default_factory=list)
     spots: list[SpotHint] = field(default_factory=list)
+    people: list[str] = field(default_factory=list)  # person.* entity ids
+    timezone: str | None = None  # the house's, for WHEN and DAY (None: no habits said)
 
     @property
     def entity_ids(self) -> list[str]:
         out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances] + [h.entity_id for h in self.humidity]
-        out += [h.entity_id for h in self.meters] + [h.entity_id for h in self.spots]
+        out += [h.entity_id for h in self.meters] + [h.entity_id for h in self.spots] + list(self.people)
         return out + [self.water_heater.entity_id] if self.water_heater else out
 
     @property
@@ -333,6 +345,21 @@ class Hints:
             tl = timelines.get(h.entity_id)
             out[h.entity_id] = "on" if tl and tl.on_within(t, h.within_s, h.on_above) else "off"
         out.update(self.spot_context(t, end if end is not None else t, timelines))
+        out.update(self.habits(t, timelines))
+        return out
+
+    def habits(self, t: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+        """Its part of the day and its day (the house's clock), and how many people were home."""
+        out: dict[str, str] = {}
+        if self.timezone is not None:
+            local = dt.datetime.fromtimestamp(t, ZoneInfo(self.timezone))
+            out[WHEN] = next(name for hour, name in reversed(PARTS_OF_DAY) if local.hour >= hour)
+            out[DAY] = "weekend" if local.weekday() >= 5 else "weekday"
+        said = [st for eid in self.people if (line := timelines.get(eid)) is not None
+                and (st := line.state_at(t)) not in (None, "unknown", "unavailable")]
+        if said:
+            home = sum(1 for st in said if st == "home")
+            out[PEOPLE] = str(home) if home < 3 else "3+"
         return out
 
     def spot_context(self, start: float, end: float, timelines: dict[str, Timeline]) -> dict[str, str]:
@@ -419,6 +446,8 @@ class Hints:
             "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
             "meters": [{"entity_id": h.entity_id, "name": h.name, "to_liters": h.to_liters} for h in self.meters],
             "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within} for h in self.spots],
+            "people": list(self.people),
+            "habits": self.timezone is not None,
             "appliances": [
                 {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above, "within_s": h.within_s}
                 for h in self.appliances
