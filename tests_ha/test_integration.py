@@ -831,3 +831,37 @@ async def test_a_dehumidifier_is_never_an_appliance(hass: HomeAssistant, hass_st
             {"entity_id": "sensor.dishwasher_power", "name": "Dishwasher", "on_above": 30, "within_s": 600},
             {"entity_id": "sensor.ice_dehumidifier_power", "name": "Crawl Space Dehumidifier", "on_above": 30, "within_s": 600}]})
     assert [h.entity_id for h in entry.runtime_data.hints.appliances] == ["sensor.dishwasher_power"]  # even if picked
+
+
+async def test_an_appliances_own_water_meter_is_found_and_claims_its_fills(hass: HomeAssistant, hass_storage, freezer) -> None:
+    """0.2.17: a washer that counts its own water (a sensor on its device) needs no setting: Flowprint finds the meter
+    beside the appliance picked, and a reading's rise claims the fill just before it."""
+    from homeassistant.helpers import entity_registry as er
+
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=other.entry_id, identifiers={("test", "washer")}, name="Washer")
+    ents = er.async_get(hass)
+    ents.async_get_or_create("binary_sensor", "test", "washer_running", suggested_object_id="washer_running", device_id=dev.id)
+    ents.async_get_or_create("sensor", "test", "washer_water", suggested_object_id="washer_water_consumption", device_id=dev.id,
+                             original_device_class="water", unit_of_measurement="gal",
+                             capabilities={"state_class": "total_increasing"})
+    hass.states.async_set("binary_sensor.washer_running", "on")
+    hass.states.async_set("sensor.washer_water_consumption", "10.0", {"unit_of_measurement": "gal"})
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [{"entity_id": "binary_sensor.washer_running", "name": "Washer"}], "history_days": 0})
+    fp = entry.runtime_data
+    assert [(m.entity_id, m.name, round(m.to_liters, 3)) for m in fp.hints.meters] == [
+        ("sensor.washer_water_consumption", "Washer", 3.785)]
+    assert fp.book.meters == {"sensor.washer_water_consumption"}
+    await flush(hass, freezer, gpm=2.4, secs=60)  # a fill
+    for _ in range(4):
+        set_flow(hass, 0.0)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    fill = fp.book.records[-1]
+    assert fill.context.get("sensor.washer_water_consumption") is None
+    freezer.tick(dt.timedelta(minutes=6))
+    hass.states.async_set("sensor.washer_water_consumption", f"{10.0 + fill.volume / GPM:.2f}", {"unit_of_measurement": "gal"})
+    await hass.async_block_till_done()
+    assert fill.context.get("sensor.washer_water_consumption") == "on"

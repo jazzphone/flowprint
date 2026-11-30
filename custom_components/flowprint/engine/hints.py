@@ -101,6 +101,52 @@ class WaterHeaterHint:
 
 
 @dataclass(frozen=True, slots=True)
+class MeterHint:
+    """An appliance that counts its own water (a washer's "water consumption", total_increasing). Each rise it reports
+    is water it drew since its last reading: the house's uses then, up to that much, are its (`meter_claims`)."""
+
+    entity_id: str
+    name: str
+    to_liters: float = 1.0  # its unit, in liters
+
+
+# A METER'S READINGS come late and in steps (a washer's every ~15 minutes while it runs, each a few minutes after its
+# fill: on one house a 5.1 gal fill at 14:29 was read at 14:37). A rise claims the uses that started since the reading
+# before it (no more than METER_WINDOW_S before), and a little before (METER_EARLY_S), of METER_MIN_L or more, biggest
+# first, as long as they add up to no more than the rise and a tenth -- never one `skip` says is another fixture's (a
+# kept toilet's flush, a shower: the house's other water while the machine runs).
+METER_WINDOW_S = 1200.0
+METER_EARLY_S = 120.0
+METER_MIN_L = 0.25 * 3.785411784
+METER_OVER = 1.1
+METER_UNITS = {"gal": 3.785411784, "l": 1.0, "L": 1.0, "m³": 1000.0, "ft³": 28.316846592, "CCF": 2831.6846592}
+
+
+def meter_claims(records, line: Timeline, to_liters: float = 1.0, skip=lambda r: False) -> set[str]:
+    """The ids of the uses a meter's rises claim (each rise: the uses since the reading before, biggest first, up to
+    the rise and a tenth). `records` are the house's uses, any order; `line` the meter's readings."""
+    out: set[str] = set()
+    prev_t, prev_v = None, None
+    by_start = sorted(records, key=lambda r: r.start)
+    for t, state in zip(line.times, line.states):
+        v = _num(state)
+        if v is None:
+            continue
+        if prev_v is not None and v > prev_v:
+            budget = (v - prev_v) * to_liters * METER_OVER
+            since = max(prev_t, t - METER_WINDOW_S) - METER_EARLY_S
+            took = 0.0
+            for r in sorted((r for r in by_start if since <= r.start <= t and r.volume >= METER_MIN_L
+                             and r.id not in out and not skip(r)), key=lambda r: -r.volume):
+                if took + r.volume <= budget:
+                    out.add(r.id)
+                    took += r.volume
+        if prev_v is None or v != prev_v:
+            prev_t, prev_v = t, v
+    return out
+
+
+@dataclass(frozen=True, slots=True)
 class ApplianceHint:
     entity_id: str
     name: str
@@ -196,10 +242,12 @@ class Hints:
     appliances: list[ApplianceHint] = field(default_factory=list)
     water_heater: WaterHeaterHint | None = None
     humidity: list[HumidityHint] = field(default_factory=list)
+    meters: list[MeterHint] = field(default_factory=list)
 
     @property
     def entity_ids(self) -> list[str]:
         out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances] + [h.entity_id for h in self.humidity]
+        out += [h.entity_id for h in self.meters]
         return out + [self.water_heater.entity_id] if self.water_heater else out
 
     @property
@@ -323,6 +371,7 @@ class Hints:
             "water_heater": {"entity_id": self.water_heater.entity_id, "fahrenheit": self.water_heater.fahrenheit}
             if self.water_heater else None,
             "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
+            "meters": [{"entity_id": h.entity_id, "name": h.name, "to_liters": h.to_liters} for h in self.meters],
             "appliances": [
                 {"entity_id": h.entity_id, "name": h.name, "on_above": h.on_above, "within_s": h.within_s}
                 for h in self.appliances

@@ -23,8 +23,10 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
   - **Continuous flow**: the water hasn't stopped for an hour (a running toilet, a hose left on, a burst pipe).
   - **Trickle**: a small flow never stops (a dripping faucet, a slab leak).
   - **Running too long**: water runs far longer than anything in your house runs at that flow (a stuck fill valve).
-  - **Repeated refills**: the same small refill comes again and again with no one around (a toilet leaking into its
-    bowl).
+  - **Repeated refills**: the same small draw comes again and again at even gaps, a toilet leaking into its bowl and
+    topping its tank up. The alert names the toilet that flushed just before they began: the one whose flapper didn't
+    seal. Alike by how much water each drew, so it counts a top-up the meter showed as a quick burst and one it
+    smeared into a slow trickle the same.
   - **Unusual use**: a big use happens in the quiet hours or while you're away, with no appliance running.
 - **Other**, a device for everything not in a fixture you kept (candidates, unsorted uses, ones you said aren't
   fixtures), so your fixtures and Other always add up to all your water.
@@ -90,7 +92,10 @@ Setup is a few short screens. Only the first one is required.
 4. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
    heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
    above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles
-   at 3 W and works at 300 W: try 15 or 20). Not sure which circuit is which? Skip it for now: after a few days,
+   at 3 W and works at 300 W: try 15 or 20). **A machine that counts its own water** (a washer with a *water
+   consumption* sensor) needs nothing more: Flowprint finds that meter on the machine's device, and each time it reads
+   higher, the uses just before it, up to what it counted, are that machine's, whatever their shape. Not sure which
+   circuit is which? Skip it for now: after a few days,
    **Configure → Rooms and appliances** scans every power sensor against your water and lists the ones that run with
    a fixture, with the watts already filled in.
 5. **Leak alerts.**

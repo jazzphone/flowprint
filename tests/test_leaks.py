@@ -122,7 +122,7 @@ def test_the_same_small_use_again_and_again_with_no_one_around_is_refills():
     book = Book()
     w = watch(book)
     (a,) = refills(book, w)
-    assert a.kind == "refills" and len(a.uses) == 4
+    assert a.kind == "refills" and len(a.uses) == 5
 
 
 def test_refills_with_someone_in_the_room_are_people():
@@ -200,3 +200,46 @@ def test_an_unusual_alert_holds_then_ends_on_its_own():
     assert "unusual" in w.active
     w.live(u.end + 3700, None)
     assert "unusual" not in w.active
+
+
+# --- 0.2.17: a toilet's top-ups, however the meter shows them ----------------------------------------------------------
+
+
+def test_a_toilets_top_ups_are_refills_though_the_meter_smears_some_and_one_was_kept_as_a_faucet():
+    """The house, 2026-11-30: 0.14 gal every ~10 minutes after a flush, a 4 s burst or a 90 s trickle, the fridge's
+    circuit always on, a room active now and then; the bursts kept as "Faucet 2"."""
+    book = Book()
+    for u in made(10, 3.0, 32, T0 - 10**6, 3600 * 5):  # the Master toilet, kept
+        book.add(u, {})
+    book.regroup()
+    (toilet,) = book.fixtures.values()
+    book.rename(toilet.id, "Master Bath Toilet")
+    book.add(made(1, 3.0, 32, T0, 0, seed=4)[0], {})  # its flush, just before
+    w = watch(book)
+    gal = 0.14 * GPM
+    out, faucet = [], None
+    for i in range(7):
+        t = T0 + 600 + i * 610
+        secs = 4 if i % 2 == 0 else 90
+        rec = book.add(Use(start=t, end=t + secs, flow=gal / secs * 60, peak=gal / secs * 60, volume=gal),
+                       {"sensor.fridge_power": "on", **({"rooms": "Kitchen"} if i == 3 else {})})
+        if i == 0:  # (the bursts' fixture, kept as a faucet)
+            faucet = book.fixtures.get(rec.fixture) or None
+        out += w.use(rec)
+    (a,) = out
+    assert a.kind == "refills" and a.fixture == toilet.id and len(a.uses) >= 5
+    assert "after Master Bath Toilet flushed" in a.text and "0.14 gal" in a.text, a.text
+    assert faucet is None or not faucet.confirmed
+
+
+def test_top_ups_of_a_kept_ice_maker_or_with_people_around_are_not_refills():
+    book = Book()
+    for u in made(8, 0.3, 20, T0 - 10**6, 3600 * 7):
+        book.add(u, {})
+    book.regroup()
+    (fx,) = book.fixtures.values()
+    book.rename(fx.id, "Ice Maker")
+    book.set_kind(fx.id, "small")
+    assert refills(book, watch(book), gap=600) == []
+    other = Book()
+    assert refills(other, watch(other), gap=600, ctx={"rooms": "Kitchen"}) == []

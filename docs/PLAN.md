@@ -264,6 +264,22 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   Capping the use count's pull didn't change that, and moved 230 of the house's uses: not done. What would tell them
   apart is where someone stands (the sink camera's own sensor, not the kitchen's), or uses labeled on Running now.
 
+- **0.2.17.** **Repeated refills** found the house's leaking toilet: 0.14 gal every ~10 minutes, starting 10-40 minutes
+  after the Master toilet's flushes (its flapper not sealing), 30 a day on 2026-11-30 -- and never alerted: the top-ups
+  had been kept as "Faucet 2" (a kept faucet excused them), the fridge's circuit was always "on" (so never
+  unattended), a room was active for a third of them, and the meter showed some as a 90 s trickle, not alike in shape.
+  Now alike by volume (within 35%, at most 0.5 gal and 200 s), REFILLS 5 within 3 hours at even gaps (median 4-90
+  minutes), at most half with a room active, no machine counted; only a kept appliance, small use or other (or an
+  ignored fixture) excuses; the alert names the kept toilet that flushed last in the hour before. On the house's 15
+  days: six alerts, each after a toilet's flush (five the Master's). **An appliance's own water meter**
+  (`MeterHint`): a sensor on a picked appliance's device with device class water and total_increasing, found from
+  the registry. Each rise claims the uses since the reading before (20 minutes at most, and 2 before), 0.25 gal or
+  more, biggest first, up to the rise and a tenth, never a pinned use or a kept toilet's, shower's or bath's
+  (`meter_claims`); a claimed use is the meter's kept appliance (`Book.meter_fixture`: the one holding most of its
+  claims), whatever its shape. On the house the washer-dryer's rinse fills (2.5 gal/min, 2 minutes) had been the
+  kitchen faucet's: 25 of its 33 gallons on 2026-11-30; replayed, the claims came within ~10% of what the washer
+  counted each day, and the faucet's day fell to 7.8 gal. CONTEXT_VERSION 3 rereads the kept uses once with it.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

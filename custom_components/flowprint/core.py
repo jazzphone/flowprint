@@ -90,13 +90,13 @@ from .engine import (
     WaterHeaterHint,
 )
 from .engine.fixtures import Part
-from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S
+from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, meter_claims
 
 _LOGGER = logging.getLogger(__name__)
 
 # How Flowprint reads hints into a use's context; a new one rereads the kept uses once (0.2.14: the tank busy after a big
 # draw, the sink just after a shower).
-CONTEXT_VERSION = 2
+CONTEXT_VERSION = 3
 
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
@@ -168,11 +168,41 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
         if not is_dry_machine(a["entity_id"], a.get("name"))  # (never a machine that draws no water, even if picked)
     ]
     heater = None
+    meters = appliance_meters(hass, [a.entity_id for a in appliances])
     if eid := options.get(CONF_WATER_HEATER):
         st = hass.states.get(eid)
         unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
         heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
-    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity)
+    return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters)
+
+
+def appliance_meters(hass: HomeAssistant, appliances: list[str]) -> list[MeterHint]:
+    """The water meters of the appliances set up (0.2.17): a sensor on an appliance's own device that counts water
+    (device class water, total_increasing), like a washer's "water consumption". Found, not picked: nothing to set up."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    ents, devs = er.async_get(hass), dr.async_get(hass)
+    out: dict[str, MeterHint] = {}
+    for eid in appliances:
+        entry = ents.async_get(eid)
+        if entry is None or entry.device_id is None:
+            continue
+        for other in er.async_entries_for_device(ents, entry.device_id):
+            if other.domain != "sensor" or other.entity_id in out or other.disabled_by is not None:
+                continue
+            # (from the registry, so it's found while Home Assistant starts, before the appliance's integration has
+            # given it a state; the state only if the registry doesn't say)
+            st = hass.states.get(other.entity_id)
+            attrs = st.attributes if st is not None else {}
+            unit = other.unit_of_measurement or attrs.get("unit_of_measurement")
+            dc = other.device_class or other.original_device_class or attrs.get("device_class")
+            sc = (other.capabilities or {}).get("state_class") or attrs.get("state_class")
+            if dc == "water" and sc == "total_increasing" and unit in METER_UNITS:
+                dev = devs.async_get(entry.device_id)
+                name = (dev.name_by_user or dev.name) if dev else None
+                out[other.entity_id] = MeterHint(other.entity_id, name or other.entity_id, METER_UNITS[unit])
+    return list(out.values())
 
 
 class Flowprint:
@@ -194,6 +224,7 @@ class Flowprint:
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.book = Book(keep_days=KEEP_DAYS)
         self.book.inventory = dict(opts.get(CONF_INVENTORY) or {})
+        self.book.meters = {h.entity_id for h in self.hints.meters}
         self.splitter = Splitter()
         self.leaks = LeakWatch(self.book, self.settings)
         self.timelines: dict[str, Timeline] = {}
@@ -222,6 +253,7 @@ class Flowprint:
         if data.get("book"):
             self.book = Book.from_dict(data["book"], keep_days=KEEP_DAYS)
             self.book.inventory = dict(self.entry.options.get(CONF_INVENTORY) or {})
+            self.book.meters = {h.entity_id for h in self.hints.meters}
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
         self.history_status = "done" if self.history_done else "waiting"
@@ -512,6 +544,21 @@ class Flowprint:
         line = self.timelines.setdefault(event.data["entity_id"], Timeline())
         line.add(st.last_changed.timestamp(), st.state)
         line.prune(st.last_changed.timestamp() - TIMELINE_KEEP_S)
+        meter = next((m for m in self.hints.meters if m.entity_id == event.data["entity_id"]), None)
+        if meter is not None and (old := event.data["old_state"]) is not None:
+            self._meter_rose(meter, old, st)
+
+    def _meter_rose(self, meter: MeterHint, old: State, new: State) -> None:
+        """An appliance's own meter read again: the uses since its last reading, up to what it counted, are its."""
+        two = Timeline()
+        two.add(old.last_changed.timestamp(), old.state)
+        two.add(new.last_changed.timestamp(), new.state)
+        ids = meter_claims(self.book.records[-200:], two, meter.to_liters, self.book.not_claimable)
+        if ids:
+            moved = self.book.claimed(meter.entity_id, ids)
+            _LOGGER.debug("%s counted %d uses (%d moved to its appliance)", meter.entity_id, len(ids), len(moved))
+            self.save()
+            self.changed(fixtures=bool(moved))
 
     def _away(self) -> bool:
         eid = self.entry.options.get(CONF_AWAY_ENTITY)
@@ -727,6 +774,9 @@ class Flowprint:
             ctx = self.hints.context(rec.start, lines, rec.end)
             ctx.update(self.hints.later_context(rec.start, rec.end, rec.volume, lines, tank_busy=self.book.tank_busy(rec.start)))
             rec.context = ctx
+        for meter in self.hints.meters:  # (what each appliance's own meter counted: its uses, whatever their shape)
+            if (line := lines.get(meter.entity_id)) is not None:
+                self.book.claimed(meter.entity_id, meter_claims(records, line, meter.to_liters, self.book.not_claimable))
         self._hints_read = self._hints_mark()
         self.history_status = "done"
         _LOGGER.info("Flowprint read its hint sensors again for %d uses", len(records))

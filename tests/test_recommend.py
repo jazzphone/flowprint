@@ -354,7 +354,7 @@ def test_a_flush_just_before_means_someone_was_there():
     book.split_by_room(by_kind(book, "toilet").id)
     washes = flushes_then_washes(book, None)
     w = __import__("flowprint_engine").LeakWatch(book)
-    assert not w._unattended(washes[0])
+    assert all(not w.use(r) for r in washes)  # (hand-washing after flushes: no refills)
 
 
 def test_a_toilets_shape_in_the_kitchen_is_not_a_kitchen_toilet():
@@ -625,3 +625,48 @@ def test_an_appliance_no_longer_set_up_is_no_recommendation():
     assert recheck(book, small.id, old).names == ["Dehumidifier"]  # while it's set up
     rec = recheck(book, small.id, Hints())  # removed: never named for it (its room may name it instead)
     assert rec is None or (rec.entity_id is None and "Dehumidifier" not in rec.names and "sensor.dehumidifier_power" not in rec.names)
+
+
+# --- 0.2.17: an appliance that counts its own water --------------------------------------------------------------------
+
+
+def test_a_washers_own_meter_claims_its_fills_whatever_their_shape():
+    from flowprint_engine.hints import Timeline, meter_claims
+
+    book = Book()
+    for u in uses(30, 0.6, 30, 60):
+        book.add(u, ctx("Kitchen"))
+    for u in uses(12, 2.3, 56, 61, at=10**6):
+        book.add(u, {})
+    for u in uses(12, 3.0, 32, 62, at=2 * 10**6):
+        book.add(u, ctx("Hall Bath"))
+    book.regroup()
+    from flowprint_engine.fixtures import flow_and_duration
+
+    def at(gpm):
+        return min(book.fixtures.values(), key=lambda f: abs(flow_and_duration(f.parts[0].center)[0] / GPM - gpm))
+    faucet, laundry, toilet = at(0.6), at(2.3), at(3.0)
+    book.rename(faucet.id, "Kitchen Faucet")
+    book.rename(laundry.id, "Laundry")
+    book.set_kind(laundry.id, "appliance")
+    book.rename(toilet.id, "Hall Bath Toilet")
+    key = "sensor.washer_water_consumption"
+    book.meters = {key}
+    for u in uses(4, 2.3, 56, 63, at=3 * 10**6):  # fills the washer counted, while it ran
+        book.add(u, {})
+    t0 = T0 + 3 * 10**6
+    rinse = book.add(Use(start=t0 + 1800, end=t0 + 1920, flow=2.46 * GPM, peak=2.46 * GPM, volume=4.9 * GPM), {})
+    flush = book.add(uses(1, 3.0, 32, 64, at=3 * 10**6 + 1850)[0], ctx("Hall Bath"))
+    sink = book.add(uses(1, 0.6, 30, 65, at=3 * 10**6 + 1900)[0], ctx("Kitchen"))
+    assert rinse.fixture != laundry.id  # (its shape alone: not the washer's)
+    line = Timeline()
+    for t, gal in ((t0 - 600, 10.0), (t0 + 1500, 10.0), (t0 + 2400, 14.7)):  # read 8 minutes after the rinse fill
+        line.add(t, str(gal))
+    ids = meter_claims(book.records, line, GPM, book.not_claimable)
+    assert rinse.id in ids and flush.id not in ids and sink.id not in ids  # (4.7 gal: the rinse; no room for the sink)
+    for u in book.records[-7:-3]:
+        book.claimed(key, {u.id})  # (earlier readings: its usual fills)
+    book.claimed(key, ids)
+    assert book.meter_fixture(key) == laundry.id and rinse.fixture == laundry.id and rinse.context[key] == "on"
+    book.regroup()
+    assert rinse.fixture == laundry.id and flush.fixture == toilet.id and sink.fixture == faucet.id

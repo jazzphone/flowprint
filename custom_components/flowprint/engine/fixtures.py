@@ -65,6 +65,10 @@ APPLIANCE_Z = 4.0
 # uses come with it, rather than a second fixture beside it. A kept fixture of that room the use fits as well is a
 # look-alike: the person says whether the two are one.
 ADOPT_ROOM_SHARE = 0.5
+# (0.2.17) An appliance that counts its own water: a use its meter claimed is its, whatever its shape (on one house the
+# washer-dryer's rinse fills, 2.5 gal/min for 2 minutes, had gone to the kitchen faucet: 25 of its 33 gallons one day).
+# Its meter is the kept appliance most of whose claimed uses it holds, once it holds this many.
+METER_MIN_USES = 3
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
 
@@ -223,6 +227,9 @@ class Book:
         self.records: list[Record] = []
         # what each room has, as a person said it ({room: {kind: count}}): the house's, set from its options, not stored
         self.inventory: dict[str, dict] = {}
+        # the meters of appliances that count their own water (their context keys: a use one claimed says "on"); the
+        # house's, set from its hints, not stored
+        self.meters: set[str] = set()
         self._ids: set[str] = set()
         self._next_fixture = 1
 
@@ -728,9 +735,40 @@ class Book:
         return [fid for fid in self._fits(rec, kept, self._profiles(kept)) if fid != rec.fixture][:most]
 
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
-        """The fixture a use belongs to: the nearest it fits, or among look-alikes, the one its hints match."""
+        """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
+        look-alikes, the one its hints match."""
+        for key in self.meters:
+            if rec.context.get(key) == "on" and (fid := self.meter_fixture(key)) and any(f.id == fid for f in fixtures):
+                return fid
         fits = self._fits(rec, fixtures, profiles)
         return fits[0] if fits else None
+
+    def meter_fixture(self, key: str) -> str | None:
+        """The kept appliance a meter is: the one with the most uses it claimed (METER_MIN_USES or more)."""
+        counts = Counter(r.fixture for r in self.records if r.context.get(key) == "on" and r.fixture)
+        best = [(n, fid) for fid, n in counts.items() if (f := self.fixtures.get(fid)) is not None and f.confirmed
+                and not f.ignored and f.kind == "appliance" and n >= METER_MIN_USES]
+        return max(best)[1] if best else None
+
+    def not_claimable(self, rec: Record) -> bool:
+        """A use a meter never claims: one a person put somewhere, or of a kept toilet, shower or bath (shapes no
+        machine's fill takes)."""
+        fx = self.fixtures.get(rec.fixture) if rec.fixture else None
+        return rec.pinned or (fx is not None and fx.confirmed and fx.kind in BATHROOM_KINDS)
+
+    def claimed(self, key: str, ids: set[str]) -> list[Record]:
+        """A meter claimed these uses (`meter_claims`): each says so, and goes to the meter's appliance unless a person
+        put it elsewhere. Returns the uses that moved."""
+        moved = []
+        for r in self.records:
+            if r.id in ids and r.context.get(key) != "on":
+                r.context[key] = "on"
+        fid = self.meter_fixture(key)
+        for r in self.records:
+            if r.id in ids and fid and not r.pinned and r.fixture != fid:
+                r.fixture = fid
+                moved.append(r)
+        return moved
 
     def _fits(self, rec: Record, fixtures, profiles) -> list[str]:
         """Every fixture a use fits, likeliest first."""

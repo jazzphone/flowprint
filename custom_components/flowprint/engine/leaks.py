@@ -9,9 +9,13 @@ Five checks, each an alert:
   the longest usual (95th percentile) duration of the fixtures with that flow, half again the longest use the house
   has had at that flow, and at least TOO_LONG_MIN_S. A shower at a toilet's flow isn't flagged, because the shower's
   own long runs count, kept as a fixture or not.
-- **refills**: the same small use again and again with no one around: REFILLS alike uses in REFILLS_WINDOW_S, none
-  with a room active or an appliance running, at fairly even gaps (a toilet flapper). Uses of a fixture a person kept
-  (other than a toilet) or ignored don't count, so naming the ice maker quiets it.
+- **refills**: the same small draw again and again at even gaps (a toilet leaking into its bowl, its tank topping
+  itself up). Alike by how much water each drew, not by shape: the meter shows one top-up as a 4 s burst or a 90 s
+  trickle. REFILLS of them in REFILLS_WINDOW_S, their gaps even, most with no room active (0.2.17: no longer each, and
+  no machine's switch counts: a house's fridge is always on, and a flapper leaks while people are home too). Uses of
+  a fixture a person kept as an appliance, a small use or other, or ignored, don't count, so naming the ice maker
+  quiets it; a kept faucet doesn't (on one house a toilet's top-ups were kept as "Faucet 2"). The alert names the
+  kept toilet that flushed just before they began: the one whose flapper didn't seat.
 - **unusual**: a big use (UNUSUAL_L, or UNUSUAL_S long) in the quiet hours or while the house is away, with no
   appliance running and not of a fixture a person kept as an appliance or irrigation.
 
@@ -22,13 +26,12 @@ cleared.
 from __future__ import annotations
 
 import datetime as dt
-import math
 import statistics
 from dataclasses import dataclass, field
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
-from .fixtures import Book, Record
+from .fixtures import Book, Fixture, Record
 from .hints import ROOMS
 from .splitter import Live
 from .units import GPM
@@ -45,10 +48,14 @@ class LeakSettings:
     too_long_match: float = 0.25  # a fixture's flow is within this share of the flow now
     too_long_min_uses: int = 5
     too_long_longest: float = 1.5  # times the longest use at that flow
-    refills: int = 4
-    refills_window_s: float = 6 * 3600.0
-    refills_alike: float = 1.5  # fingerprint units
-    refills_even: float = 0.5  # the gaps' coefficient of variation at most
+    refills: int = 5
+    refills_window_s: float = 3 * 3600.0
+    refills_alike: float = 0.35  # each draw's volume within this share of this one's
+    refills_even: float = 0.45  # the gaps' coefficient of variation at most
+    refills_max_l: float = 0.5 * GPM  # a top-up is small...
+    refills_max_s: float = 200.0  # ...and short, however the meter smears it
+    refills_gap_s: tuple[float, float] = (240.0, 5400.0)  # their typical gap
+    refills_rooms: float = 0.5  # at most this share with a room active
     unusual_l: float = 5 * GPM
     unusual_s: float = 600.0
     quiet_from: int = 0  # local hour
@@ -170,42 +177,53 @@ class LeakWatch:
                    s.too_long_longest * (longest or 0.0))
 
     def _excused(self, rec: Record) -> bool:
-        """A use of a fixture a person kept as something other than a toilet, or ignored."""
+        """A use of a fixture a person kept as an appliance, a small use or other (an ice maker, a softener), or
+        ignored. Not a kept faucet or toilet: a leaking toilet's top-ups may have been kept as either."""
         fx = self.book.fixtures.get(rec.fixture) if rec.fixture else None
-        return fx is not None and (fx.ignored or (fx.confirmed and fx.kind != "toilet"))
+        return fx is not None and (fx.ignored or (fx.confirmed and fx.kind in ("appliance", "small", "other", "irrigation")))
 
-    @staticmethod
-    def _unattended(rec: Record) -> bool:
-        """No room active, no flush just before and no appliance running when it started."""
-        return not rec.context.get(ROOMS) and not rec.context.get("after") and not any(
-            v == "on" for k, v in rec.context.items() if k not in ("room", ROOMS)
-        )
+    def _top_up(self, rec: Record) -> bool:
+        s = self.settings
+        return 0 < rec.volume <= s.refills_max_l and rec.duration <= s.refills_max_s and not self._excused(rec)
 
     def _refills(self, rec: Record) -> Alert | None:
         s = self.settings
-        if not self._unattended(rec) or self._excused(rec) or "refills" in self.active:
+        if "refills" in self.active or not self._top_up(rec):
             return None
-        p = rec.point
-        alike = [
+        alike = sorted((
             r for r in self.book.records
-            if rec.start - s.refills_window_s <= r.start <= rec.start and self._unattended(r) and not self._excused(r)
-            and math.dist(r.point, p) <= s.refills_alike
-        ]
+            if rec.start - s.refills_window_s <= r.start <= rec.start and self._top_up(r)
+            and abs(r.volume - rec.volume) <= s.refills_alike * rec.volume
+        ), key=lambda r: r.start)
         if len(alike) < s.refills:
             return None
-        alike.sort(key=lambda r: r.start)
         gaps = [b.start - a.start for a, b in pairwise(alike)]
         mean = statistics.mean(gaps)
-        if mean <= 0 or statistics.pstdev(gaps) / mean > s.refills_even:
+        if not (s.refills_gap_s[0] <= statistics.median(gaps) <= s.refills_gap_s[1]) or \
+                statistics.pstdev(gaps) / mean > s.refills_even:
             return None
-        fx = self.book.fixtures.get(rec.fixture) if rec.fixture else None
-        what = f"{fx.name} " if fx else ""
+        if sum(1 for r in alike if r.context.get(ROOMS)) > s.refills_rooms * len(alike):
+            return None
+        vol = statistics.median(r.volume for r in alike)
+        toilet = self._flushed_before(alike[0].start)
+        why = (f"They began {_span(alike[0].start - toilet[1])} after {toilet[0].name} flushed: its flapper may not"
+               " have sealed." if toilet else "A toilet leaking into its bowl?")
         return self._begin(
             "refills", alike[0].start,
-            f"The same {rec.volume / GPM:.2f} gal {what}use {len(alike)} times about every {_span(mean)}, "
-            f"with no one around: a toilet leaking into its bowl? (Name it if it's an ice maker or a softener.)",
-            fixture=rec.fixture, uses=[r.id for r in alike], until=rec.end + s.hold_s,
+            f"The same {vol / GPM:.2f} gal draw {len(alike)} times about every {_span(mean)}. {why} "
+            "(Name it if it's an ice maker or a softener.)",
+            fixture=toilet[0].id if toilet else rec.fixture, uses=[r.id for r in alike], until=rec.end + s.hold_s,
         )
+
+    def _flushed_before(self, t: float) -> tuple[Fixture, float] | None:
+        """The kept toilet that flushed last in the hour before t, and when."""
+        best = None
+        for r in self.book.records:
+            fx = self.book.fixtures.get(r.fixture) if r.fixture else None
+            if fx is not None and fx.confirmed and fx.kind == "toilet" and t - 3600 <= r.start < t and (
+                    best is None or r.start > best[1]):
+                best = (fx, r.start)
+        return best
 
     def _unusual(self, rec: Record, away: bool) -> Alert | None:
         s = self.settings
