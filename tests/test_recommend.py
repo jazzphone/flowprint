@@ -305,6 +305,26 @@ def test_a_room_named_fixture_moves_another_rooms_uses_but_is_never_merged_into_
     apply(book, rec)
     assert slow.id in book.fixtures and len(book.uses_of(quick.id)) == before + 20
     assert all(r.context["room"] == "Primary Bath" for r in book.uses_of(slow.id))
+    # 0.2.19: they stay moved, nothing is offered again, and the faucet took no copies of the other's shape
+    parts = len(quick.parts)
+    for _ in range(3):
+        book.regroup()
+        assert recheck(book, slow.id) is None and recheck(book, quick.id) is None
+    assert len(book.uses_of(quick.id)) == before + 20 and len(quick.parts) <= parts
+
+
+def test_a_fixtures_copied_and_unused_parts_go_when_it_regroups():
+    from flowprint_engine.fixtures import Part
+
+    book = house()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    (own,) = faucet.parts
+    faucet.parts += [Part(own.center, own.spread), Part((own.center[0] + 0.2, own.center[1]), own.spread),
+                     Part((own.center[0] + 30, own.center[1]), own.spread)]  # two copies, and a shape no use has
+    n = len(book.uses_of(faucet.id))
+    book.regroup()
+    assert len(faucet.parts) == 1 and len(book.uses_of(faucet.id)) == n
 
 
 # --- hands washed after a flush --------------------------------------------------------------------------------------

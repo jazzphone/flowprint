@@ -290,6 +290,16 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   and the faucet's 640 uses outweigh a taught dispenser's one; the sink camera's zone fired around only 34% of the
   faucet's uses (2026-11-29/30), so its silence can't rule the sink out, and a presence radar beside the sink can.
 
+- **0.2.19.** **Check kept fixtures kept offering the same moves.** Accepting "Move its Master Bathroom uses to Master
+  Bathroom Faucet" moved those uses unpinned and copied every part of the fixture they left onto the one they joined;
+  the next regroup sorted them back by shape (the two faucets now the same shape), and the move was offered again --
+  with Master Bathroom Faucet offering the reverse. On the house's book, accepting every offer five rounds running grew
+  the kitchen faucet to 225 parts and a bedroom bathroom's faucet to 1,229, and never stopped. Now a move pins the uses it
+  moves, adds a part only for moved uses the target doesn't fit, and each regroup drops a kept fixture's parts within
+  MODES_MERGE of one before them and those none of its uses is nearest to (`_prune_parts`: no use's distance
+  changes). Replayed: three moves the first round, then at most one a round among the upstairs bathroom faucets, whose
+  motion sensors overlap, settling to none.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

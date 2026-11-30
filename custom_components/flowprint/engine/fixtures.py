@@ -327,6 +327,7 @@ class Book:
         """Group the uses again: confirmed fixtures keep theirs, the rest crowd into candidates."""
         kept = [f for f in self.fixtures.values() if f.confirmed or f.ignored]
         self._mark_after_flush(self.records)
+        self._prune_parts(kept)
         self._refit(kept)
         profiles = self._profiles(kept)
         pool: list[Record] = []
@@ -538,9 +539,15 @@ class Book:
         moved = [r for r in members if credited.get(r.id) == room]
         if not moved:
             raise FixtureError(f"none of {fx.name}'s uses are in {room}")
+        # (the person said so: they stay there, pinned -- unpinned, the next regroup sorted them back by shape and the
+        # move was offered again, and again, 2026-11-30)
         for r in moved:
-            r.fixture = into
-        target.parts += [Part(p.center, p.spread) for p in fx.parts]
+            r.fixture, r.pinned = into, True
+        # (a shape only for the moved uses the target doesn't fit yet; copying every part of the fixture they came from
+        # each time doubled its parts at every move: 29 on one house's kitchen faucet)
+        new = [r.point for r in moved if not target.parts or target.distance(r.point) > JOIN]
+        if new:
+            target.parts.append(_fit_part(new) if len(new) >= 3 else Part(new[0]))
         return target
 
     def taught(self, rid: str, fid: str | None = None, name: str | None = None, kind: str | None = None,
@@ -824,6 +831,25 @@ class Book:
             return near
         kept = [(f, d) for f, d in near if f.id not in gone]
         return kept or near
+
+    def _prune_parts(self, fixtures: list[Fixture]) -> None:
+        """A part as near as MODES_MERGE to one before it goes (a copy), then a part none of a fixture's uses is nearest
+        to (a shape its uses left: no use's distance to the fixture changes). A fixture keeps one part at least."""
+        members: dict[str, list[Record]] = defaultdict(list)
+        for r in self.records:
+            if r.fixture is not None:
+                members[r.fixture].append(r)
+        for fx in fixtures:
+            if len(fx.parts) <= 1 or not members.get(fx.id):
+                continue
+            # (a part as good as one before it -- its center within MODES_MERGE -- is that one: copies drifted apart)
+            one: list[Part] = []
+            for p in fx.parts:
+                if not any(math.dist(p.center, q.center) <= MODES_MERGE for q in one):
+                    one.append(p)
+            fx.parts = one
+            used = {fx.nearest_part(r.point) for r in members[fx.id]}
+            fx.parts = [p for i, p in enumerate(fx.parts) if i in used] or fx.parts[:1]
 
     def _refit(self, fixtures: list[Fixture]) -> None:
         """Each part's center and spread again, from the uses nearest it."""
