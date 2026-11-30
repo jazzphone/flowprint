@@ -756,3 +756,21 @@ async def test_a_lesson_ends_when_its_water_falls_back_though_the_meter_never_re
     assert ev.data["fixture"] == "Hall Sink" and ev.data["uses"] == 1 and fp.teaching is None
     assert 0.5 * 3.785 < ev.data["flow_lpm"] < 0.75 * 3.785, ev.data  # the sink's flow, not the trickle's
     assert fp.splitter.running  # the trickle goes on, a run of its own
+
+
+async def test_a_dehumidifier_is_never_an_appliance(hass: HomeAssistant, hass_storage) -> None:
+    """It draws no water (the house, 2026-11-30: its power ran with a third of the uses by chance)."""
+    from custom_components.flowprint.config_flow import suggest_appliances
+    from custom_components.flowprint.core import is_dry_machine
+
+    assert is_dry_machine("sensor.crawl_space_dehumidifier_power") and is_dry_machine("sensor.x", "Basement Dehumidifier")
+    assert not is_dry_machine("sensor.dishwasher_power") and not is_dry_machine("sensor.washer_dryer_power")
+    power = {"unit_of_measurement": "W", "device_class": "power"}
+    hass.states.async_set("sensor.dishwasher_power", "3", power)
+    hass.states.async_set("sensor.ice_dehumidifier_power", "300", power)  # "ice" would make it a machine with water
+    assert suggest_appliances(hass) == ["sensor.dishwasher_power"]
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "history_days": 0, "appliances": [
+            {"entity_id": "sensor.dishwasher_power", "name": "Dishwasher", "on_above": 30, "within_s": 600},
+            {"entity_id": "sensor.ice_dehumidifier_power", "name": "Crawl Space Dehumidifier", "on_above": 30, "within_s": 600}]})
+    assert [h.entity_id for h in entry.runtime_data.hints.appliances] == ["sensor.dishwasher_power"]  # even if picked

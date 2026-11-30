@@ -249,7 +249,9 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
 - **0.2.15.** A lesson ends when its water has settled back near where the meter stood before it (within a fifth of
   its rise, held 12 s without falling further), not only when the meter reads 0: on the house it read 0.1 gal/min
   after the water was off, and the lesson never ended. The splitter cuts the use there (`Splitter.cut`) and goes on with
-  what still flows as a run of its own; a flow still falling is the meter's fade, which ends at 0 as before.
+  what still flows as a run of its own; a flow still falling is the meter's fade, which ends at 0 as before. A machine
+  that draws no water (a dehumidifier) is never an appliance hint: not suggested, not in the power scan, and skipped if
+  picked (on the house its power ran with a third of the uses by chance, and was recommended as a faucet's name).
 
 ## Testing
 

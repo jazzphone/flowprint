@@ -54,7 +54,7 @@ from .const import (
 )
 
 BATH_AREA_WORDS = ("bath", "shower", "powder", "restroom", "lavatory")
-from .core import is_fan, power_peaks, room_of, to_lpm
+from .core import is_dry_machine, is_fan, power_peaks, room_of, to_lpm
 from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recheck, recommend
 from .engine.fixtures import KIND_NAMES
 from .engine.power import scan
@@ -155,7 +155,8 @@ def suggest_appliances(hass: HomeAssistant) -> list[str]:
     """Running sensors and power sensors whose names say they're a machine that uses water."""
     out = []
     for st in hass.states.async_all(("binary_sensor", "sensor")):
-        if not _words(st.entity_id, st.attributes.get("friendly_name")) & APPLIANCE_WORDS:
+        if not _words(st.entity_id, st.attributes.get("friendly_name")) & APPLIANCE_WORDS or is_dry_machine(
+                st.entity_id, st.attributes.get("friendly_name")):
             continue
         dc = st.attributes.get("device_class")
         if (st.domain == "sensor" and dc == "power") or (

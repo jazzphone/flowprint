@@ -49,6 +49,7 @@ from .const import (
     DEFAULT_QUIET_FROM,
     DEFAULT_QUIET_TO,
     DOMAIN,
+    DRY_MACHINE_WORDS,
     EVENT_LEAK,
     EVENT_TAUGHT,
     EVENT_USE,
@@ -127,6 +128,11 @@ def room_of(hass: HomeAssistant, entity_id: str) -> str | None:
     return area.name if area else None
 
 
+def is_dry_machine(entity_id: str, name: str | None = None) -> bool:
+    """A machine that draws no water (a dehumidifier): never an appliance hint, whatever its power does."""
+    return bool(set(re.split(r"[^a-z0-9]+", f"{entity_id} {name or ''}".lower())) & DRY_MACHINE_WORDS)
+
+
 def is_fan(entity_id: str) -> bool:
     """An exhaust fan: a fan entity, or a switch named a fan."""
     domain, object_id = entity_id.split(".", 1)
@@ -158,6 +164,7 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
     appliances = [
         ApplianceHint(a["entity_id"], a.get("name") or a["entity_id"], a.get("on_above"), a.get("within_s", 0.0))
         for a in options.get(CONF_APPLIANCES, [])
+        if not is_dry_machine(a["entity_id"], a.get("name"))  # (never a machine that draws no water, even if picked)
     ]
     heater = None
     if eid := options.get(CONF_WATER_HEATER):
@@ -697,7 +704,7 @@ async def power_peaks(hass: HomeAssistant, days: float) -> dict[str, list[tuple[
     ids = {
         st.entity_id for st in hass.states.async_all("sensor")
         if st.attributes.get("device_class") == "power" and st.attributes.get("state_class") == "measurement"
-        and not heater(st)
+        and not heater(st) and not is_dry_machine(st.entity_id, st.attributes.get("friendly_name"))
     }
     if not ids:
         return {}

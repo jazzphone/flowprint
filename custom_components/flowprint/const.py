@@ -41,6 +41,9 @@ APPLIANCE_WORDS = frozenset({"wash", "washer", "washing", "dishwasher", "dish", 
 # Whole words that say a sensor in a room isn't a person's comings and goings there: a camera's, a radar's or a
 # watch's view, an indicator light, or a machine's own part (a washer's drum light). "Laundry" names a room as often as
 # a machine, so it doesn't count here.
+# Machines that draw no water, whatever their power does with the house's uses: never an appliance hint, never a fixture
+# (a dehumidifier takes water out of the air; on one house, its power ran with a third of the uses by chance)
+DRY_MACHINE_WORDS = frozenset({"dehumidifier", "dehumidifiers", "dehumidify", "dehumidification"})
 NOT_ROOM_WORDS = frozenset({"camera", "radar", "watch", "led", "doorbell", "indicator"} | (APPLIANCE_WORDS - {"laundry"}))
 
 LEAK_KINDS = ("continuous", "low_flow", "too_long", "refills", "unusual")
