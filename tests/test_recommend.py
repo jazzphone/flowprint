@@ -748,7 +748,7 @@ def test_the_uses_room_settles_two_look_alike_faucets_as_it_comes_in():
     book.regroup()
     faucet = by_kind(book, "faucet")
     hall = book.split_by_room(faucet.id)
-    kitchen, bath = sorted(hall, key=lambda f: f.name)[1], sorted(hall, key=lambda f: f.name)[0]
+    bath, kitchen = sorted(hall, key=lambda f: f.name)
     assert (kitchen.name, bath.name) == ("Kitchen Faucet", "Hall Bath Faucet")
     for i, u in enumerate(uses(10, 0.6, 30, 81, at=10**6)):
         rec = book.add(u, ctx("Hall Bath" if i % 2 else "Kitchen"))
@@ -785,3 +785,23 @@ def test_what_to_verify_is_the_uses_flowprint_is_least_sure_of():
     book.relabel(unsure.id, bath.id)
     assert all(r is not unsure for r, _ in book.to_verify(T0 + 10**6 + 3600))
     assert book.habits(kitchen.id)[WHEN] == {"evening": 1.0}
+
+
+def test_a_radars_distance_counts_only_while_its_own_target_is_detected():
+    """The house, 2026-11-30: the radar's moving distance read 89 in (the sink) with its moving target clear."""
+    from flowprint_engine.hints import SPOTS, SPOTS_EMPTY, SpotHint
+
+    hints = Hints(spots=[SpotHint("sensor.moving_distance", "Kitchen Sink", within=115.0, gate="binary_sensor.moving_target")])
+    dist, gate = Timeline(), Timeline()
+    dist.add(T0, "89")  # (left over from someone at the sink)
+    gate.add(T0, "off")
+    lines = {"sensor.moving_distance": dist, "binary_sensor.moving_target": gate}
+    assert hints.spot_context(T0 + 100, T0 + 130, lines) == {SPOTS_EMPTY: "Kitchen Sink"}  # (no target: no one)
+    gate.add(T0 + 200, "on")
+    dist.add(T0 + 200, "142")  # someone at the fridge
+    assert hints.spot_context(T0 + 210, T0 + 240, lines) == {SPOTS_EMPTY: "Kitchen Sink"}
+    dist.add(T0 + 300, "88")  # and now at the sink
+    assert hints.spot_context(T0 + 310, T0 + 340, lines) == {SPOTS: "Kitchen Sink"}
+    gate.add(T0 + 400, "unavailable")
+    assert hints.spot_context(T0 + 450, T0 + 480, lines) == {}
+    assert hints.spot_context(T0 + 450, T0 + 480, {"sensor.moving_distance": dist}) == {}  # (its gate not reporting)

@@ -174,7 +174,8 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
         st = hass.states.get(eid)
         unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
         heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
-    spots = [SpotHint(eid, sp["spot"], sp.get("within") if eid.startswith("sensor.") else None)
+    spots = [SpotHint(eid, sp["spot"], sp.get("within") if eid.startswith("sensor.") else None,
+                      distance_gate(hass, eid) if eid.startswith("sensor.") else None)
              for sp in options.get(CONF_SPOTS, []) for eid in sp.get("sensors", [])
              if not eid.startswith("sensor.") or sp.get("within")]  # (a distance sensor needs its "within")
     # (everyone, from the registry so they're there while Home Assistant starts; no setting)
@@ -184,6 +185,24 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
                     | set(hass.states.async_entity_ids("person")))
     return Hints(rooms=rooms, appliances=appliances, water_heater=heater, humidity=humidity, meters=meters, spots=spots,
                  people=people, timezone=hass.config.time_zone)
+
+
+def distance_gate(hass: HomeAssistant, eid: str) -> str | None:
+    """A distance sensor's own target sensor, on its device (a radar's "..._moving_target" for its
+    "..._moving_distance"): found, not picked."""
+    from homeassistant.helpers import entity_registry as er
+
+    ents = er.async_get(hass)
+    entry = ents.async_get(eid)
+    named = "binary_sensor." + eid.split(".", 1)[1].replace("_distance", "_target")
+    if (e := ents.async_get(named)) is not None and (entry is None or e.device_id == entry.device_id):
+        return named
+    if entry is None or entry.device_id is None:
+        return None
+    kind = next((w for w in ("moving", "move", "still", "static") if w in eid), None)
+    found = [e.entity_id for e in er.async_entries_for_device(ents, entry.device_id)
+             if e.domain == "binary_sensor" and "target" in e.entity_id and (kind is None or kind in e.entity_id)]
+    return found[0] if len(found) == 1 else None
 
 
 def spot_fixtures(options: dict[str, Any]) -> dict[str, str]:

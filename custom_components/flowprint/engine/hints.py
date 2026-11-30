@@ -125,6 +125,10 @@ class SpotHint:
     entity_id: str
     spot: str
     within: float | None = None  # a distance sensor: someone is there when it reads this or nearer (0: no one seen)
+    # (0.2.21) a distance's own target sensor (a radar's "moving target" for its moving distance): the distance counts
+    # only while it's on. A radar keeps its last distance after its target has gone: on one house it read 89 in, the
+    # sink, with its moving target clear.
+    gate: str | None = None
 
 
 def _there(state: str | None, within: float | None) -> bool:
@@ -285,6 +289,7 @@ class Hints:
     def entity_ids(self) -> list[str]:
         out = [h.entity_id for h in self.rooms] + [h.entity_id for h in self.appliances] + [h.entity_id for h in self.humidity]
         out += [h.entity_id for h in self.meters] + [h.entity_id for h in self.spots] + list(self.people)
+        out += [h.gate for h in self.spots if h.gate]
         return out + [self.water_heater.entity_id] if self.water_heater else out
 
     @property
@@ -365,16 +370,20 @@ class Hints:
     def spot_context(self, start: float, end: float, timelines: dict[str, Timeline]) -> dict[str, str]:
         """The spots someone was at for a use (SPOTS), and those a distance sensor saw no one at (SPOTS_EMPTY)."""
         there, empty = set(), set()
+        a = start - SPOT_BEFORE_S
         for h in self.spots:
             line = timelines.get(h.entity_id)
-            if line is None or (first := line.state_at(start - SPOT_BEFORE_S)) is None:
+            gate = timelines.get(h.gate) if h.gate else None
+            if line is None or line.state_at(a) is None or (h.gate and (gate is None or gate.state_at(a) is None)):
                 continue  # (not reporting yet: says nothing)
-            lo = bisect.bisect_right(line.times, start - SPOT_BEFORE_S)
-            states = [first, *line.states[lo:bisect.bisect_right(line.times, end)]]
-            if any(_there(st, h.within) for st in states):
+            # (what it said at the start of the window and at each change in it, of the reading and of its gate)
+            times = [a, *(t for ln in (line, gate) if ln is not None for t in ln.times if a < t <= end)]
+            said = [(line.state_at(t), gate.state_at(t) if gate is not None else "on") for t in sorted(times)]
+            if any(is_on(g) and _there(st, h.within) for st, g in said):
                 there.add(h.spot)
-            elif h.within is not None and all(_num(st) is not None for st in states):
-                empty.add(h.spot)
+            elif h.within is not None and all(
+                    g not in ("unknown", "unavailable") and (not is_on(g) or _num(st) is not None) for st, g in said):
+                empty.add(h.spot)  # (no target at all, or one farther than `within`, the whole time)
         out = {}
         if there:
             out[SPOTS] = ",".join(sorted(there))
@@ -445,7 +454,7 @@ class Hints:
             if self.water_heater else None,
             "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
             "meters": [{"entity_id": h.entity_id, "name": h.name, "to_liters": h.to_liters} for h in self.meters],
-            "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within} for h in self.spots],
+            "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within, "gate": h.gate} for h in self.spots],
             "people": list(self.people),
             "habits": self.timezone is not None,
             "appliances": [

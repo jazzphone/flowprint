@@ -935,3 +935,29 @@ async def test_verify_uses_asks_about_the_least_sure_and_learns_each_answer(hass
     assert len(fp.verify_skipped) >= 1
     report = await hass.services.async_call(DOMAIN, "get_fixtures", {}, blocking=True, return_response=True)
     assert "habits" in report["fixtures"][0] and isinstance(report["to_verify"], list)
+
+
+async def test_a_radars_distance_finds_its_own_target_sensor(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.21: a spot's distance sensor counts only while its target sensor, on its device, says someone's there."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.flowprint.core import distance_gate
+
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=other.entry_id, identifiers={("test", "radar")})
+    ents = er.async_get(hass)
+    for domain, oid in (("sensor", "kitchen_radar_moving_distance"), ("sensor", "kitchen_radar_still_distance"),
+                        ("binary_sensor", "kitchen_radar_moving_target"), ("binary_sensor", "kitchen_radar_still_target"),
+                        ("binary_sensor", "kitchen_radar_target")):
+        ents.async_get_or_create(domain, "test", oid, suggested_object_id=oid, device_id=dev.id)
+    assert distance_gate(hass, "sensor.kitchen_radar_moving_distance") == "binary_sensor.kitchen_radar_moving_target"
+    assert distance_gate(hass, "sensor.kitchen_radar_still_distance") == "binary_sensor.kitchen_radar_still_target"
+    assert distance_gate(hass, "sensor.nowhere_distance") is None
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [], "history_days": 0,
+        "spots": [{"spot": "Kitchen Sink", "fixture": "f1", "within": 115.0,
+                   "sensors": ["sensor.kitchen_radar_moving_distance"]}]})
+    (h,) = entry.runtime_data.hints.spots
+    assert h.gate == "binary_sensor.kitchen_radar_moving_target"
+    assert "binary_sensor.kitchen_radar_moving_target" in entry.runtime_data.hints.entity_ids

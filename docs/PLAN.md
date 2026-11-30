@@ -312,6 +312,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   to 1) of the chosen one, least sure first, ten a visit; each answer pins the use (active learning). On the house:
   362 of 1,306 uses in 14 days were that unsure, mostly sinks between the kitchen and the bathrooms.
 
+- **0.2.21.** A spot's distance counts only while its own target sensor says someone's there (`SpotHint.gate`, found
+  on its device: "..._moving_distance" pairs with "..._moving_target"): the house's kitchen radar kept its last
+  distance after its target went (89 in, the sink, with "moving target: clear"). Gated, a target off the whole time is
+  no one at the spot. Measured there: the sink 89 in from the radar, the fridge's dispenser 140-144 in; the spot is
+  within 115 in.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
