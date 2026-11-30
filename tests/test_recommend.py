@@ -512,3 +512,65 @@ def test_a_taught_fixture_learns_its_flow_not_how_long_it_was_run():
     for secs, seed in ((6, 71), (60, 72), (120, 73)):  # quick, long, longer: the same sink
         nxt = book.add(uses(1, 0.45, secs, seed, at=6 * 10**6 + secs)[0], ctx("Hall Bath"))
         assert nxt.fixture == fx.id, secs
+
+
+# --- 0.2.14: the sink after a shower, and the tank after a big draw ----------------------------------------------------
+
+
+def shower_house():
+    book = kept_house()
+    for u in uses(20, 2.2, 480, 80, at=10**7):
+        book.add(u, ctx("Hall Bath", hot=0.2))
+    book.regroup()
+    shower = next(f for f in book.fixtures.values() if f.kind == "shower")
+    book.rename(shower.id, "Hall Bath Shower")
+    return book, shower
+
+
+def test_a_short_use_just_after_a_shower_is_credited_to_that_bathroom_if_it_shows_someone():
+    book, shower = shower_house()
+    end = book.uses_of(shower.id)[-1].end
+    at = lambda m: end + m * 60 - T0
+    both = book.add(uses(1, 0.6, 40, 81, at=at(4))[0], {"room": "Kitchen", "rooms": "Hall Bath,Kitchen"})
+    assert both.context.get("after") == "Hall Bath"  # the bathroom active too: its sink
+    quiet = book.add(uses(1, 0.6, 40, 82, at=at(5))[0], {})
+    assert quiet.context.get("after") == "Hall Bath"  # nothing else said: its sink
+    kitchen = book.add(uses(1, 0.6, 40, 83, at=at(6))[0], ctx("Kitchen"))
+    assert "after" not in kitchen.context  # only the kitchen active: left to the hints
+    late = book.add(uses(1, 0.6, 40, 84, at=at(12))[0], {})
+    assert "after" not in late.context  # too long after
+    long = book.add(uses(1, 0.6, 400, 85, at=at(3))[0], {})
+    assert "after" not in long.context  # not a sink's length
+
+
+def test_the_tank_is_busy_just_after_a_big_draw():
+    from flowprint_engine.hints import ApplianceHint, Timeline, WaterHeaterHint
+
+    book, shower = shower_house()
+    last = book.uses_of(shower.id)[-1]
+    assert book.tank_busy(last.end + 300) and not book.tank_busy(last.end + 1200)
+    small = book.add(uses(1, 3.0, 30, 86, at=2 * 10**7)[0], ctx("Hall Bath"))  # a flush: a small draw
+    assert not book.tank_busy(small.end + 60)
+    hints = Hints(water_heater=WaterHeaterHint("sensor.tank"), appliances=[ApplianceHint("x", "x")])
+    line = Timeline()
+    line.add(T0, "120")
+    line.add(T0 + 30, "110")
+    assert hints.later_context(T0, T0 + 20, 5.0, {"sensor.tank": line})["hot"] == "hot"
+    assert "hot" not in hints.later_context(T0, T0 + 20, 5.0, {"sensor.tank": line}, tank_busy=True)
+
+
+def test_an_appliance_no_longer_set_up_is_no_recommendation():
+    from flowprint_engine import ApplianceHint, recheck
+
+    book = Book()
+    for u in uses(30, 0.2, 4, 90):  # every use while a dehumidifier ran: once an appliance hint, since removed
+        book.add(u, ctx("Kitchen", **{"sensor.dehumidifier_power": "on"}))
+    for u in uses(60, 3.0, 32, 91, at=10**6):
+        book.add(u, ctx("Hall Bath", **{"sensor.dehumidifier_power": "off"}))
+    book.regroup()
+    small = next(f for f in book.fixtures.values() if f.kind in ("small", "faucet"))
+    book.rename(small.id, "Faucet 2")
+    old = Hints(appliances=[ApplianceHint("sensor.dehumidifier_power", "Dehumidifier")])
+    assert recheck(book, small.id, old).names == ["Dehumidifier"]  # while it's set up
+    rec = recheck(book, small.id, Hints())  # removed: never named for it (its room may name it instead)
+    assert rec is None or (rec.entity_id is None and "Dehumidifier" not in rec.names and "sensor.dehumidifier_power" not in rec.names)

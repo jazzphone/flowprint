@@ -237,6 +237,15 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   changes no step, so the page was never told and stayed on its first frame (the house, twice). A test now drives the
   flow only as the page does, when Home Assistant says it changed.
 
+- **0.2.14, after a shower.** A short use within 10 minutes after a kept shower or bath ends is credited to that
+  bathroom when it shows activity or no room does (20 of 24 such uses on the house had the shower's bathroom active; 17
+  more uses credited to their bathroom). No hot or cold is said for a use within 15 minutes after a draw of 19 L or more:
+  the tank is recovering, its heater on, and read the sink just after a shower as cold (26 of 43; 76 of 790 faucet uses
+  now say nothing). An exhaust fan left running and humidity already high were checked and mislead nothing (a fan counts
+  only switched on around a use, humidity only as a rise, and only for long uses). Only appliances set up now are
+  recommended (a removed dehumidifier's key, left in older uses, had been offered as a faucet's name). The kept uses are
+  reread once for the new rules (CONTEXT_VERSION).
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

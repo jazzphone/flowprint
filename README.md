@@ -259,6 +259,8 @@ for the right fixture. Two ways:
 - **Recommendations are only medium or low.** Give Flowprint more to go on: room sensors or exhaust fans in more
   rooms, bathroom humidity sensors, the water heater's temperature, and the appliances the power scan finds
   (Configure → Rooms and appliances).
+- **A sink used right after a shower.** Flowprint credits it to the shower's bathroom when that room shows anyone (or
+  no room does), and says no hot or cold for it while the water heater recovers from the shower.
 - **Faucets end up in the wrong room.** A motion sensor on a bathroom's ceiling often misses someone standing still
   at the sink. Flowprint goes by the room someone left right after a short use, and by a flush just before it, but a
   sensor that sees the sink (a presence sensor, or a camera zone on it) and your corrections help most.

@@ -104,11 +104,14 @@ def hot_of(members: list[Record]) -> tuple[str | None, float | None]:
     return ("cold" if med < COLD_BELOW else "hot" if med >= HOT_FROM else "warm"), med
 
 
-def appliance_of(book: Book, members: list[Record]) -> tuple[str | None, float, float]:
-    """The appliance whose running sensor most follows a fixture's uses: its key, the share and the z-score."""
+def appliance_of(book: Book, members: list[Record], hints: Hints | None = None) -> tuple[str | None, float, float]:
+    """The appliance whose running sensor most follows a fixture's uses: its key, the share and the z-score. Only an
+    appliance set up now: a sensor removed from the hints lingers in older uses' contexts, and is no appliance of the
+    house's any more (on one house, a dehumidifier's power was recommended as a faucet's new name)."""
     best: tuple[str | None, float, float] = (None, 0.0, 0.0)
     n = len(members)
-    keys = {k for r in members for k in r.context if k not in OWN_KEYS}
+    now = {h.entity_id for h in hints.appliances} if hints is not None else None
+    keys = {k for r in members for k in r.context if k not in OWN_KEYS and (now is None or k in now)}
     for key in sorted(keys):
         on = sum(1 for r in members if r.context.get(key) == "on") / n
         seen = [r for r in book.records if key in r.context]
@@ -159,7 +162,7 @@ def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendatio
         other = kept.get(name.casefold())
         return other.id if other is not None and other.kind == kind_ else None
 
-    key, on, z = appliance_of(book, members)
+    key, on, z = appliance_of(book, members, hints)
     if key is not None:
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
         name = names.get(key, key)
@@ -307,7 +310,7 @@ def recheck(book: Book, fid: str, hints: Hints | None = None) -> Recommendation 
     base_score = 2 if n >= MANY_USES else 1 if n >= 15 else (-1 if n < 8 else 0)
     kept = {f.name.casefold(): f for f in book.fixtures.values() if f.confirmed and not f.ignored and f.id != fid}
 
-    key, on, z = appliance_of(book, members)
+    key, on, z = appliance_of(book, members, hints)
     if key is not None and fx.kind != "appliance":
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
         name = names.get(key, key)

@@ -88,6 +88,10 @@ from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S
 
 _LOGGER = logging.getLogger(__name__)
 
+# How Flowprint reads hints into a use's context; a new one rereads the kept uses once (0.2.14: the tank busy after a big
+# draw, the sink just after a shower).
+CONTEXT_VERSION = 2
+
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
 
@@ -225,10 +229,10 @@ class Flowprint:
         ]
         if self.hints.entity_ids:
             self._unsubs.append(async_track_state_change_event(self.hass, self.hints.entity_ids, self._on_hint))
-        if self.history_done and self._hints_read != self.hints.to_dict() and self.book.records:
+        if self.history_done and self._hints_read != self._hints_mark() and self.book.records:
             self.entry.async_create_background_task(self.hass, self._reread_hints(now), "flowprint hints")
         elif self.history_done:
-            self._hints_read = self.hints.to_dict()
+            self._hints_read = self._hints_mark()
         if not self.history_done:
             self.entry.async_create_background_task(self.hass, self._read_history(now), "flowprint history")
 
@@ -240,6 +244,11 @@ class Flowprint:
         if (run := self.splitter.finish(dt_util.utcnow().timestamp())) is not None:
             self._take_run(run)
         await self.store.async_save(self._data())
+
+    def _hints_mark(self) -> dict[str, Any]:
+        """What the uses' contexts were read with: the hints, and how Flowprint reads them (CONTEXT_VERSION). A change
+        to either reads the hint sensors' history again for the uses kept."""
+        return {**self.hints.to_dict(), "context_version": CONTEXT_VERSION}
 
     def _data(self) -> dict[str, Any]:
         return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read}
@@ -506,7 +515,8 @@ class Flowprint:
         @callback
         def done(_now: dt.datetime) -> None:
             self._hot_pending.pop(rec.id, None)
-            rec.context.update(self.hints.later_context(rec.start, rec.end, rec.volume, self.timelines))
+            rec.context.update(self.hints.later_context(rec.start, rec.end, rec.volume, self.timelines,
+                                                        tank_busy=self.book.tank_busy(rec.start)))
             self.save()
 
         return done
@@ -594,12 +604,13 @@ class Flowprint:
             if (run := splitter.feed(Reading(st.last_changed.timestamp(), to_lpm(st)))) is not None:
                 for use in run.uses:
                     ctx = self.hints.context(use.start, lines, use.end)
-                    ctx.update(self.hints.later_context(use.start, use.end, use.volume, lines))
+                    ctx.update(self.hints.later_context(use.start, use.end, use.volume, lines,
+                                                        tank_busy=self.book.tank_busy(use.start)))
                     self.book.add(use, ctx)
                     n += 1
         self.book.prune(until)
         self.history_done, self.history_status = True, "done"
-        self._hints_read = self.hints.to_dict()
+        self._hints_read = self._hints_mark()
         _LOGGER.info("Flowprint read %d days of history: %d uses", days, n)
         self.regroup()
 
@@ -636,9 +647,9 @@ class Flowprint:
                     line.add(st.last_changed.timestamp(), st.state)
         for rec in records:
             ctx = self.hints.context(rec.start, lines, rec.end)
-            ctx.update(self.hints.later_context(rec.start, rec.end, rec.volume, lines))
+            ctx.update(self.hints.later_context(rec.start, rec.end, rec.volume, lines, tank_busy=self.book.tank_busy(rec.start)))
             rec.context = ctx
-        self._hints_read = self.hints.to_dict()
+        self._hints_read = self._hints_mark()
         self.history_status = "done"
         _LOGGER.info("Flowprint read its hint sensors again for %d uses", len(records))
         self.regroup()

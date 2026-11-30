@@ -13,7 +13,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
-from .hints import AFTER, FANS, HOT_RATE, HUMID, OWN_KEYS, ROOM, ROOMS, Hints
+from .hints import AFTER, FANS, HOT_RATE, HUMID, OWN_KEYS, ROOM, ROOMS, TANK_BUSY_L, TANK_BUSY_S, Hints
 from .splitter import Use
 from .units import GPM
 
@@ -37,6 +37,11 @@ SAME_CANDIDATE = 1.0  # units; a regrouped candidate this close to an old one is
 # A use that starts while a kept toilet refills, or within AFTER_FLUSH_S after, is credited to that toilet's room:
 # hands are washed after a flush, at that bathroom's sink. That's surer than any motion sensor.
 AFTER_FLUSH_S = 180.0
+# Likewise a short use (a sink's) within AFTER_SHOWER_S after a kept shower or bath ends, when that bathroom shows
+# activity (or no room does): someone drying off and at the sink. On one house (2026-11-29), of 24 such uses within 10
+# minutes, 20 had the shower's own bathroom active; the other 4 only the kitchen, and those are left to the hints.
+AFTER_SHOWER_S = 600.0
+AFTER_SHOWER_MAX_S = 180.0  # a use this long or shorter
 # (Not a use put with an appliance: a washer's fill just after a flush is no hand-wash. On one house, 21 of 66 short
 # uses after a flush were the washer's. Whether an appliance was running says too little: a washer-dryer's circuit was
 # on during 63% of that house's uses.)
@@ -217,31 +222,43 @@ class Book:
         self.records.append(rec)
         return rec
 
-    def _toilet_rooms(self) -> dict[str, str]:
-        """Each kept toilet's room, from its name ("Hall Bath Toilet": Hall Bath)."""
+    def _toilet_rooms(self, kinds: tuple[str, ...] = ("toilet",)) -> dict[str, str]:
+        """Each kept fixture of these kinds and its room, from its name ("Hall Bath Toilet": Hall Bath)."""
         out = {}
         for f in self.fixtures.values():
-            if f.confirmed and not f.ignored and f.kind == "toilet":
-                base = KIND_NAMES["toilet"]
+            if f.confirmed and not f.ignored and f.kind in kinds:
+                base = KIND_NAMES[f.kind]
                 if f.name.endswith(f" {base}"):
                     out[f.id] = f.name[: -len(base) - 1]
         return out
 
     def _mark_after_flush(self, records: list[Record]) -> None:
-        """Mark each use that starts during or just after a kept toilet's flush with that toilet's room."""
+        """Mark each use that starts during or just after a kept toilet's flush with that toilet's room; else a short
+        one just after a kept shower or bath, when that bathroom shows activity or no room does."""
         rooms = self._toilet_rooms()
         flushes = sorted((r.start, r.end, rooms[r.fixture]) for r in self.records if r.fixture in rooms)
         ends = [e for _, e, _ in flushes]
+        washes = self._toilet_rooms(("shower", "bath"))
+        showers = sorted((r.end, washes[r.fixture]) for r in self.records if r.fixture in washes)
+        shower_ends = [e for e, _ in showers]
         for rec in records:
             rec.context.pop(AFTER, None)
             fx = self.fixtures.get(rec.fixture) if rec.fixture else None
-            if rec.fixture in rooms or (fx is not None and fx.kind == "appliance"):
+            if rec.fixture in rooms or rec.fixture in washes or (fx is not None and fx.kind == "appliance"):
                 continue
             i = bisect.bisect_left(ends, rec.start - AFTER_FLUSH_S)
             for start, _, room in flushes[i:]:
                 if start >= rec.start:
                     break
                 rec.context[AFTER] = room
+            if AFTER in rec.context or rec.duration > AFTER_SHOWER_MAX_S:
+                continue
+            j = bisect.bisect_left(shower_ends, rec.start - AFTER_SHOWER_S)
+            near = [room for end, room in showers[j:] if end < rec.start]
+            if near:
+                room, active = near[-1], _active(rec)
+                if room in active or not active:
+                    rec.context[AFTER] = room
 
     def prune(self, now: float) -> int:
         """Forget uses older than keep_days; a fixture with none left stays (if confirmed) or goes."""
@@ -433,7 +450,8 @@ class Book:
             out.append(Suggestion("name", f"{share:.0%} of its uses are in {room}: name it {name}?", share=share,
                                   name=name, room=room))
         names = {h.entity_id: h.name for h in hints.appliances} if hints else {}
-        for key in sorted({k for r in members for k in r.context if k not in OWN_KEYS}):
+        now = set(names) if hints else None  # (only appliances set up now: a removed one lingers in older contexts)
+        for key in sorted({k for r in members for k in r.context if k not in OWN_KEYS and (now is None or k in now)}):
             on = sum(1 for r in members if r.context.get(key) == "on") / len(members)
             seen = [r for r in self.records if key in r.context]
             base_on = sum(1 for r in seen if r.context[key] == "on") / len(seen) if seen else 0.0
@@ -572,6 +590,10 @@ class Book:
         return any(w in low for w in BATHROOM_WORDS) or any(
             f.confirmed and not f.ignored and f.kind in BATHROOM_KINDS and f.name.casefold().startswith(low + " ")
             for f in self.fixtures.values())
+
+    def tank_busy(self, t: float) -> bool:
+        """A big draw (TANK_BUSY_L or more) ended within TANK_BUSY_S before t: the water heater is still recovering."""
+        return any(r.volume >= TANK_BUSY_L and t - TANK_BUSY_S <= r.end < t for r in self.records)
 
     def not_found(self) -> list[dict]:
         """What the person said a room has that no kept fixture is yet: a sink, a toilet, a shower, a bath. (A kept

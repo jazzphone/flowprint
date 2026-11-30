@@ -55,6 +55,11 @@ OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rat
 SHORT_S = 180.0
 STOP_S = 180.0
 LEFT_BEGAN_S = 300.0
+# THE TANK BUSY: a use that starts within TANK_BUSY_S after a draw of TANK_BUSY_L or more ended gets no hot water said.
+# On one house (2026-11-29), sinks just after a shower read cold 26 times in 43, the tank's drop a median 0 (the heater
+# recovering), against 0.079 °C/L for the other faucet uses.
+TANK_BUSY_S = 900.0
+TANK_BUSY_L = 19.0  # about 5 gallons
 # HUMIDITY: a room's humidity rose for a use when it climbed this many points (%) within HUMID_S of the start. Measured on
 # a house (2026-11-29): its showers raised their bathroom's humidity by a median of 26-34 points, 5 or more in 37 of 38;
 # the other bathrooms' stayed flat.
@@ -215,9 +220,13 @@ class Hints:
                 rooms.add(h.room)
         return {HUMID: ",".join(sorted(rooms))} if rooms else {}
 
-    def later_context(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
-        """What is known only a while after a use: its hot water and the rooms whose humidity rose."""
-        return {**self.hot_water(start, end, volume_l, timelines), **self.humid_rooms(start, timelines)}
+    def later_context(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline],
+                      tank_busy: bool = False) -> dict[str, str]:
+        """What is known only a while after a use: its hot water and the rooms whose humidity rose. With tank_busy (a
+        big draw just before it: the tank still recovering, its heater on), no hot water is said: the tank's reading
+        then says the draw before it, not this use."""
+        hot = {} if tank_busy else self.hot_water(start, end, volume_l, timelines)
+        return {**hot, **self.humid_rooms(start, timelines)}
 
     def hot_water(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
         """How hot a use was, from the tank's drop while it ran and a while after (empty when there's no telling)."""
