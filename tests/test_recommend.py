@@ -514,6 +514,57 @@ def test_a_taught_fixture_learns_its_flow_not_how_long_it_was_run():
         assert nxt.fixture == fx.id, secs
 
 
+# --- 0.2.16: teaching something new beside what Flowprint already found -----------------------------------------------
+
+
+def test_teaching_a_new_fixture_names_the_group_of_uses_like_it_nobody_named():
+    book = kept_house()
+    for u in uses(12, 0.4, 15, 90, at=3 * 10**6):  # a fridge's dispenser: Flowprint grouped it, nobody named it
+        book.add(u, ctx("Kitchen"))
+    book.regroup()
+    (group,) = [f for f in book.fixtures.values() if not f.confirmed]
+    rec = book.add(uses(1, 0.4, 14, 91, at=4 * 10**6)[0], ctx("Kitchen"))
+    assert book.room_named("Kitchen Fridge Dispenser") == "Kitchen"
+    assert book.lookalikes(rec.id, kept=False, room="Kitchen") == [group.id]
+    assert book.lookalikes(rec.id, kept=False, room="Hall Bath") == []  # (its uses are the kitchen's)
+    fx = book.taught(rec.id, name="Kitchen Fridge Dispenser", kind="small", adopt=group.id)
+    assert fx.id == group.id and fx.confirmed and fx.name == "Kitchen Fridge Dispenser" and fx.kind == "small"
+    assert len(book.uses_of(fx.id)) == 13  # its uses came with it: one fixture, not two
+    book.regroup()
+    assert len(book.uses_of(fx.id)) == 13
+
+
+def test_a_new_fixture_that_runs_like_a_kept_one_of_its_room_has_a_lookalike():
+    book = kept_house()
+    faucet = by_kind(book, "faucet")
+    rec = book.add(uses(1, 0.6, 30, 92, at=4 * 10**6)[0], ctx("Kitchen"))
+    fx = book.taught(rec.id, name="Kitchen Pot Filler", kind="faucet")
+    assert book.lookalikes(rec.id, kept=True, room="Kitchen", but=fx.id) == [faucet.id]
+    assert book.lookalikes(rec.id, kept=True, room="Hall Bath", but=fx.id) == []
+    book.merge(faucet.id, fx.id)  # the person says they're one
+    assert fx.id not in book.fixtures and rec.fixture == faucet.id
+
+
+def test_a_rooms_other_fixtures_are_not_found_until_one_is_kept_by_its_name():
+    book = kept_house()
+    book.inventory = {"Kitchen": {"faucet": 1, "others": ["Fridge Dispenser", "Pot Filler"]}}
+    assert book.not_found() == [
+        {"room": "Kitchen", "kind": "small", "count": 1, "name": "Kitchen Fridge Dispenser"},
+        {"room": "Kitchen", "kind": "faucet", "count": 1, "name": "Kitchen Pot Filler"}]
+    rec = book.add(uses(1, 0.4, 14, 93, at=4 * 10**6)[0], ctx("Kitchen"))
+    book.taught(rec.id, name="Kitchen Fridge Dispenser", kind="small")
+    assert [i["name"] for i in book.not_found()] == ["Kitchen Pot Filler"]
+
+
+def test_other_fixtures_as_a_person_types_them():
+    from flowprint_engine.fixtures import other_kind, other_names
+
+    assert other_names("fridge dispenser,  Ice maker, , Fridge Dispenser") == ["Fridge Dispenser", "Ice Maker"]
+    assert other_names(None) == [] and other_names(["Bar Sink"]) == ["Bar Sink"]
+    assert [other_kind(n) for n in ("Fridge Dispenser", "Ice Maker", "Pot Filler", "Bar Sink", "Garden Hose")] == [
+        "small", "small", "faucet", "faucet", "irrigation"]
+
+
 # --- 0.2.14: the sink after a shower, and the tank after a big draw ----------------------------------------------------
 
 

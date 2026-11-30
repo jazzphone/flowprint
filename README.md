@@ -85,6 +85,8 @@ Setup is a few short screens. Only the first one is required.
    bathroom that's only a sink, a laundry room with no sink), and *Fixtures to review* lists what you said a room has
    that it hasn't found yet (`not_found`), one to **Teach**: Configure's review shows them, and **Configure → Teach a
    fixture** lists them first ("Guest Bathroom sink (not found yet)"): pick one, run it, and it's a kept fixture.
+   **Other water fixtures** names anything else there that uses water, with commas between (Fridge Dispenser, Ice
+   Maker, Pot Filler): each is not found yet until a kept fixture has its name ("Kitchen Fridge Dispenser").
 4. **Machines and hot water.** Pick sensors that say a washer, dishwasher or other machine is running, and your water
    heater's tank temperature if it reports one. For a power sensor, Flowprint shows what it reads right now and asks
    above how many watts the machine is running. Pick a little above what it draws when it's off (a washer that idles
@@ -190,7 +192,8 @@ water), list either it or Flowprint's fixture for it, not both, or that water is
   `flow_lpm`, `volume_l`, `room` and `alternatives` (the other kept fixtures it fits as well, likeliest first, each
   with `fixture_id` and `fixture`: what else it could have been).
 - **`flowprint_taught`** fires when a teaching ends, with `fixture_id`, `fixture`, `uses`, `liters`, `seconds`,
-  `flow_lpm` and `clean`.
+  `flow_lpm`, `clean`, `like` (a kept fixture of its room it runs like, if any) and `adopted` (the unnamed uses that
+  came with it).
 - **`flowprint_leak`** fires when an alert begins, with `kind`, `text`, `certain`, `fixture_id` and `since`.
 - **Actions** (Developer tools → Actions), with fixture ids like `f3` from *Get fixtures*:
 
@@ -224,7 +227,15 @@ attributes say what else it could be (`guess`), the use that just ended (`use_id
 you go: *turn it on now* (the way you usually do, not full open), *keep it running* (a countdown), *turn it off now*,
 then what it learned, and **was that you?** If someone else's water ran instead, *forget it* undoes the lesson. The
 lesson starts when the meter's reading **rises** after you pick it (even while it's still easing off from water that
-ran before), and learns only the water from that rise.
+ran before), and learns only the water from that rise. **Something else…** teaches a fixture Flowprint has no name
+for yet, a fridge's water dispenser: pick its room, name it, say its kind.
+
+**A new fixture beside what Flowprint already found.** When the lesson's water fits a group of uses Flowprint found
+but nobody named, mostly in the new fixture's room, that group *is* the fixture: it takes the name and keeps its uses
+(one fixture, not two). When it runs like a fixture you already kept in that room, the last screen says so and asks:
+*keep it apart* (two fixtures), or *it's the same: make them one*. Two fixtures that run alike in one room can't be
+told apart by water: a use that could be either goes to the one used more, until you've said a few were the new one
+(on Running now, as they run).
 
 **Teach a fixture** from anywhere else when you want Flowprint to know one for sure: press its **Teach** button (on the fixture's device,
 or call `flowprint.teach` with the fixture, or a `name` for a new one), then run it, and only it. A notification says

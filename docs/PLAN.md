@@ -253,6 +253,17 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   that draws no water (a dehumidifier) is never an appliance hint: not suggested, not in the power scan, and skipped if
   picked (on the house its power ran with a third of the uses by chance, and was recommended as a faucet's name).
 
+- **0.2.16.** Teach a fixture has **Something else…**: a room, a name and a kind, for a fixture Flowprint has no name
+  for yet (a fridge's dispenser). Each room's inventory takes its **other water fixtures** by name (`others`); each is
+  not found yet until a kept fixture has its name. A new fixture's lesson **adopts** the unnamed group it fits when most
+  of that group's uses are in its room (`Book.lookalikes`, `ADOPT_ROOM_SHARE`): the group takes the name and keeps its
+  uses, and forgetting the lesson unnames it again. A kept fixture of that room it fits is its **look-alike**: the
+  last screen asks to keep them apart or make them one (`lesson_same`, a merge). On the house's book a dispenser
+  taught at 0.25-0.55 gal/min runs like Kitchen Faucet, whose uses smear from 0.1 to 2.7 gal/min with no peak of
+  their own, and its next uses still go to Kitchen Faucet (the one used more, with the kitchen's hints behind it).
+  Capping the use count's pull didn't change that, and moved 230 of the house's uses: not done. What would tell them
+  apart is where someone stands (the sink camera's own sensor, not the kitchen's), or uses labeled on Running now.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

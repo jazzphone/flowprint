@@ -574,7 +574,7 @@ async def test_setup_asks_whats_in_each_room_and_flowprint_keeps_to_it(hass: Hom
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"rooms": ["binary_sensor.hall_bathroom_motion", "binary_sensor.kids_bathroom_motion"]})
     assert result["step_id"] == "room" and result["description_placeholders"]["room"] == "Hall Bathroom"
-    defaults = {k.schema: k.default() for k in result["data_schema"].schema}
+    defaults = {k.schema: k.default() for k in result["data_schema"].schema if k.schema != "others"}
     assert defaults == {"toilets": 1, "showers": 1, "baths": 0, "sinks": 1, "appliances": 0}  # a bathroom, by its name
     result = await hass.config_entries.flow.async_configure(result["flow_id"], defaults)
     assert result["description_placeholders"]["room"] == "Kid's Bathroom"
@@ -606,7 +606,7 @@ async def test_configure_says_whats_not_found_and_teaches_it(hass: HomeAssistant
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "teach"})
     options = [o["value"] for o in result["data_schema"].schema["fixture"].config["options"]]
-    assert options == ["new|Hall|faucet", "f1"]
+    assert options == ["new|Hall|faucet", "f1", "other|"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"fixture": "new|Hall|faucet"})
     assert result["type"] is FlowResultType.SHOW_PROGRESS and result["step_id"] == "teach_on"  # the walk-through begins
     assert result["description_placeholders"]["what"] == "Hall Faucet"
@@ -655,6 +655,63 @@ async def test_teach_walks_through_on_countdown_off_and_can_forget(hass: HomeAss
     r = await flows.async_configure(flow, {"choice": "forget"})
     assert r["type"] is FlowResultType.ABORT and r["reason"] == "teach_forgotten"
     assert fid not in fp.book.fixtures and fp.book.not_found() == [{"room": "Hall", "kind": "faucet", "count": 1}]
+
+
+async def test_teach_something_else_by_name_and_make_it_one_with_its_lookalike(hass: HomeAssistant, hass_storage,
+                                                                              freezer) -> None:
+    """0.2.16: something Flowprint has no name for, taught from Configure; it runs like the room's kept toilet, and
+    the person says they're one."""
+    entry = await setup(hass, hass_storage, book_with(kept=True, rooms=("Hall",)), options={
+        "rooms": [], "appliances": [], "history_days": 0,
+        "inventory": {"Hall": {"toilet": 1, "faucet": 1, "others": ["Fridge Dispenser"]}}})
+    fp = entry.runtime_data
+    flows = hass.config_entries.options
+    r = await flows.async_init(entry.entry_id)
+    flow = r["flow_id"]
+    r = await flows.async_configure(flow, {"next_step_id": "teach"})
+    options = [o["value"] for o in r["data_schema"].schema["fixture"].config["options"]]
+    assert options == ["new|Hall|faucet", "new|Hall|small|Hall Fridge Dispenser", "f1", "other|"]
+    r = await flows.async_configure(flow, {"fixture": "other|"})
+    assert r["step_id"] == "teach_new"
+    r = await flows.async_configure(flow, {"room": "Hall", "name": "  ", "kind": "toilet"})
+    assert r["errors"] == {"name": "name_needed"}
+    r = await flows.async_configure(flow, {"room": "Hall", "name": "Back Toilet", "kind": "toilet"})
+    assert r["step_id"] == "teach_on" and r["description_placeholders"]["what"] == "Hall Back Toilet"
+    await flush(hass, freezer)
+    for _ in range(40):
+        if flows.async_get(flow)["step_id"] == "teach_done":
+            break
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+        r = await flows.async_configure(flow)
+    assert r["step_id"] == "teach_done"
+    assert fp.last_taught["like"]["fixture"] == "Hall Toilet"
+    assert "runs like **Hall Toilet**" in r["description_placeholders"]["alone"]
+    choices = [o["value"] for o in r["data_schema"].schema["choice"].config["options"]]
+    assert choices == ["keep", "same", "forget"]
+    new = fp.last_taught["fixture_id"]
+    r = await flows.async_configure(flow, {"choice": "same"})
+    assert r["reason"] == "taught_same" and r["description_placeholders"]["what"] == "Hall Toilet"
+    assert new not in fp.book.fixtures and fp.last_taught["merged"]
+
+
+async def test_a_lesson_names_the_unnamed_group_like_it_and_forgetting_it_unnames_it(hass: HomeAssistant, hass_storage,
+                                                                                    freezer) -> None:
+    entry = await setup(hass, hass_storage, book_with(kept=False, rooms=("Hall",)), options={
+        "rooms": [], "appliances": [], "history_days": 0, "inventory": {"Hall": {"toilet": 1}}})
+    fp = entry.runtime_data
+    (group,) = fp.book.fixtures.values()
+    was, n = group.name, len(fp.book.uses_of(group.id))
+    await hass.services.async_call(DOMAIN, "teach", {"name": "Hall Toilet", "kind": "toilet"}, blocking=True)
+    await flush(hass, freezer)
+    for _ in range(6):
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+    assert fp.last_taught["fixture_id"] == group.id and fp.last_taught["adopted"] == n
+    assert group.confirmed and group.name == "Hall Toilet" and len(fp.book.uses_of(group.id)) == n + 1
+    await hass.services.async_call(DOMAIN, "forget_lesson", {}, blocking=True)
+    assert not group.confirmed and group.name == was  # (the use stays where Flowprint had put it, unpinned)
+    assert len(fp.book.uses_of(group.id)) == n + 1 and not fp.book.records[-1].pinned
 
 
 async def test_a_lesson_learns_only_water_that_started_after_it(hass: HomeAssistant, hass_storage, freezer) -> None:

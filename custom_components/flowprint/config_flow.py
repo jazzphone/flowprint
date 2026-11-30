@@ -56,7 +56,7 @@ from .const import (
 BATH_AREA_WORDS = ("bath", "shower", "powder", "restroom", "lavatory")
 from .core import is_dry_machine, is_fan, power_peaks, room_of, to_lpm
 from .engine import GPM, KINDS, FixtureError, accept_sure, apply, plan_sure, recheck, recommend
-from .engine.fixtures import KIND_NAMES
+from .engine.fixtures import KIND_NAMES, OTHERS, other_names
 from .engine.power import scan
 
 ROOM_FILTER = [
@@ -85,6 +85,10 @@ TEACH_HOW = {
     "other": "the way you usually do",
 }
 TEACH_OFF_WAIT_S = 600
+
+# Teach a fixture's "Something else": its kinds (an appliance is taught from its own kept fixture)
+TEACH_OTHER = "other|"
+TEACH_NEW_KINDS = ("small", "faucet", "toilet", "shower", "bath", "other")
 
 # a kind as a person says it in a room ("Guest Bathroom: sink")
 KIND_WORDS = {"faucet": "sink", "toilet": "toilet", "shower": "shower", "bath": "bath", "appliance": "water appliance"}
@@ -234,14 +238,21 @@ class _Steps:
         splits a fixture into a room that has none of its kind, and says what it hasn't found yet."""
         if user_input is not None:
             room = self._inv_rooms.pop(0)
-            self._opts[CONF_INVENTORY][room] = {k: int(user_input.get(f, 0)) for f, k in INVENTORY_FIELDS}
+            said = {k: int(user_input.get(f, 0)) for f, k in INVENTORY_FIELDS}
+            if others := other_names(user_input.get(OTHERS, "")):
+                said[OTHERS] = others
+            self._opts[CONF_INVENTORY][room] = said
         if not getattr(self, "_inv_rooms", None):
             return await self.async_step_appliances()
         room = self._inv_rooms[0]
         said = self._opts[CONF_INVENTORY]
         have = said[room] if room in said else guess_inventory(room)
         number = selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=6, step=1, mode=selector.NumberSelectorMode.BOX))
-        schema = vol.Schema({vol.Required(f, default=have.get(k, 0)): number for f, k in INVENTORY_FIELDS})
+        fields: dict[Any, Any] = {vol.Required(f, default=have.get(k, 0)): number for f, k in INVENTORY_FIELDS}
+        # (its other water fixtures by name: a fridge's dispenser, an ice maker, a pot filler)
+        fields[vol.Optional(OTHERS, description={"suggested_value": ", ".join(other_names(have.get(OTHERS)))})] = (
+            selector.TextSelector())
+        schema = vol.Schema(fields)
         return self.async_show_form(step_id="room", data_schema=schema,  # type: ignore[attr-defined]
                                     description_placeholders={"room": room})
 
@@ -442,7 +453,8 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         """What a room was said to have that no kept fixture is yet, for a screen: a line per room."""
         rows: dict[str, list[str]] = {}
         for item in self._fp().book.not_found():
-            rows.setdefault(item["room"], []).append(KIND_WORDS.get(item["kind"], item["kind"]))
+            word = item["name"][len(item["room"]) + 1:] if item.get("name") else KIND_WORDS.get(item["kind"], item["kind"])
+            rows.setdefault(item["room"], []).append(word)
         if not rows:
             return ""
         return "\n\n**Not found yet** (Teach a fixture, from the menu):\n" + "\n".join(
@@ -451,35 +463,71 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
     # --- teaching ---
 
     async def async_step_teach(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Teach a fixture: one not found yet (a new kept fixture), or a kept one. Flowprint waits for the water."""
+        """Teach a fixture: one not found yet (a new kept fixture), a kept one, or something else, named here.
+        Flowprint waits for the water."""
         fp = self._fp()
         book = fp.book
         if user_input is not None:
             pick = user_input["fixture"]
-            now = dt_util.utcnow().timestamp()
+            if pick == TEACH_OTHER:
+                return await self.async_step_teach_new()
             if pick.startswith("new|"):
-                _, room, kind = pick.split("|", 2)
-                name = f"{room} {KIND_NAMES.get(kind, 'Fixture')}"
-                fp.teach(now, name=name, kind=kind)
-                what, appliance = name, kind == "appliance"
-            else:
-                fx = book.fixtures[pick]
-                fp.teach(now, pick, appliance=fx.kind == "appliance")
-                what, appliance, kind = fx.name, fx.kind == "appliance", fx.kind
-            if appliance:  # its fills come for an hour or more: no walk-through
-                return self.async_abort(reason="teaching_appliance", description_placeholders={"what": what})
-            self._tw = {"what": what, "kind": kind, "hold": TEACH_HOLD_S.get(kind), "start": None}
-            self._task = None
-            return await self.async_step_teach_on()
-        options = [selector.SelectOptionDict(value=f"new|{i['room']}|{i['kind']}",
-                                             label=f"{i['room']} {KIND_WORDS.get(i['kind'], i['kind'])} (not found yet)")
-                   for i in book.not_found()]
+                _, room, kind, *named = pick.split("|", 3)
+                return await self._teach_new(named[0] if named else f"{room} {KIND_NAMES.get(kind, 'Fixture')}", kind)
+            fx = book.fixtures[pick]
+            fp.teach(dt_util.utcnow().timestamp(), pick, appliance=fx.kind == "appliance")
+            return await self._walk(fx.name, fx.kind)
+        options = [selector.SelectOptionDict(
+            value=f"new|{i['room']}|{i['kind']}" + (f"|{i['name']}" if i.get("name") else ""),
+            label=f"{i.get('name') or i['room'] + ' ' + KIND_WORDS.get(i['kind'], i['kind'])} (not found yet)")
+            for i in book.not_found()]
         options += [selector.SelectOptionDict(value=f.id, label=f.name) for f in sorted(fp.kept(), key=lambda f: f.name)]
-        if not options:
-            return self.async_abort(reason="nothing_to_teach")
+        options.append(selector.SelectOptionDict(value=TEACH_OTHER, label="Something else…"))
         schema = vol.Schema({vol.Required("fixture", default=options[0]["value"]): selector.SelectSelector(
             selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN))})
         return self.async_show_form(step_id="teach", data_schema=schema)
+
+    async def async_step_teach_new(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Something else: a fixture Flowprint has no name for yet (a fridge's dispenser), in a room, of a kind."""
+        rooms = self._rooms()
+        if user_input is not None:
+            name = " ".join(str(user_input.get("name", "")).split())
+            room = user_input.get("room") or ""
+            if not name:
+                return self.async_show_form(step_id="teach_new", data_schema=self._teach_new_schema(rooms, user_input),
+                                            errors={"name": "name_needed"})
+            if room and not name.casefold().startswith(room.casefold() + " "):
+                name = f"{room} {name}"
+            return await self._teach_new(name, user_input.get("kind") or "small")
+        return self.async_show_form(step_id="teach_new", data_schema=self._teach_new_schema(rooms, {}))
+
+    def _rooms(self) -> list[str]:
+        """The rooms Flowprint knows: those whose sensors it reads, and those whose contents were said."""
+        opts = self.config_entry.options
+        found = {r for eid in opts.get(CONF_ROOMS, []) if (r := room_of(self.hass, eid))}
+        return sorted(found | set(opts.get(CONF_INVENTORY) or {}))
+
+    def _teach_new_schema(self, rooms: list[str], said: dict[str, Any]) -> vol.Schema:
+        fields: dict[Any, Any] = {}
+        if rooms:
+            fields[vol.Optional("room", description={"suggested_value": said.get("room")})] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=rooms, mode=selector.SelectSelectorMode.DROPDOWN))
+        fields[vol.Required("name", description={"suggested_value": said.get("name")})] = selector.TextSelector()
+        fields[vol.Required("kind", default=said.get("kind", "small"))] = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=list(TEACH_NEW_KINDS), translation_key="kind",
+                                          mode=selector.SelectSelectorMode.DROPDOWN))
+        return vol.Schema(fields)
+
+    async def _teach_new(self, name: str, kind: str) -> ConfigFlowResult:
+        self._fp().teach(dt_util.utcnow().timestamp(), name=name, kind=kind)
+        return await self._walk(name, kind)
+
+    async def _walk(self, what: str, kind: str) -> ConfigFlowResult:
+        if kind == "appliance":  # its fills come for an hour or more: no walk-through
+            return self.async_abort(reason="teaching_appliance", description_placeholders={"what": what})
+        self._tw = {"what": what, "kind": kind, "hold": TEACH_HOLD_S.get(kind), "start": None}
+        self._task = None
+        return await self.async_step_teach_on()
 
     # THE WALK-THROUGH: turn it on (Flowprint watches for the water), keep it running (a countdown), turn it off, and
     # what it learned. Each is a progress screen that moves on by itself.
@@ -549,6 +597,12 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             if user_input.get("choice") == "forget":
                 fp.forget_lesson()
                 return self.async_abort(reason="teach_forgotten", description_placeholders={"what": self._tw["what"]})
+            if user_input.get("choice") == "same":
+                try:
+                    one = fp.lesson_same()
+                except FixtureError:
+                    return self.async_abort(reason="taught_kept", description_placeholders={"what": self._tw["what"]})
+                return self.async_abort(reason="taught_same", description_placeholders={"what": one})
             return self.async_abort(reason="taught_kept", description_placeholders={"what": self._tw["what"]})
         if fp.teaching is not None:  # nothing ran (or it never stopped): stop waiting
             fp.stop_teaching(dt_util.utcnow().timestamp())
@@ -557,13 +611,25 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
             return self.async_abort(reason="teach_nothing", description_placeholders={"what": self._tw["what"]})
         gal = self.hass.config.units is US_CUSTOMARY_SYSTEM
         flow = (last.get("flow_lpm") or 0) / (GPM if gal else 1)
-        self._tw["what"] = last.get("fixture") or self._tw["what"]
+        what = self._tw["what"] = last.get("fixture") or self._tw["what"]
+        like = (last.get("like") or {}).get("fixture")
+        choices = [selector.SelectOptionDict(value="keep", label="Me: keep it" + (f", apart from {like}" if like else ""))]
+        if like:
+            choices.append(selector.SelectOptionDict(value="same", label=f"Me, and it's the same as {like}: make them one"))
+        choices.append(selector.SelectOptionDict(value="forget", label="Not me: forget it"))
         schema = vol.Schema({vol.Required("choice", default="keep"): selector.SelectSelector(
-            selector.SelectSelectorConfig(options=["keep", "forget"], translation_key="teach_result",
-                                          mode=selector.SelectSelectorMode.LIST))})
+            selector.SelectSelectorConfig(options=choices, mode=selector.SelectSelectorMode.LIST))})
+        notes = "" if last.get("clean") else " Something else ran at the same time: Flowprint learned the larger of the two."
+        if last.get("adopted"):
+            notes += f"\n\nFlowprint had already seen **{last['adopted']} uses** like it, unnamed: they're {what}'s now."
+        if like:
+            notes += (f"\n\nIt runs like **{like}**, so water alone won't tell the two apart: a use that could be"
+                      f" either goes to {like}, the one used more, until you've said a few were {what} (on Running"
+                      f" now, as they run). Keep them apart if they're two fixtures; if {what} is really {like}, make"
+                      " them one.")
         return self.async_show_form(step_id="teach_done", data_schema=schema, description_placeholders={
-            "what": self._tw["what"], "flow": f"{flow:.1f} {'gal' if gal else 'L'}/min", "seconds": str(last.get("seconds", 0)),
-            "alone": "" if last.get("clean") else " Something else ran at the same time: Flowprint learned the larger of the two."})
+            "what": what, "flow": f"{flow:.1f} {'gal' if gal else 'L'}/min", "seconds": str(last.get("seconds", 0)),
+            "alone": notes})
 
     def _saved(self) -> None:
         fp = self._fp()

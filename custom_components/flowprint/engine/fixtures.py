@@ -60,6 +60,11 @@ ROOM_SHARE = 0.6
 # (a washer-dryer) is on during many of the house's uses, so how often alone says little.
 APPLIANCE_SHARE = 0.6
 APPLIANCE_Z = 4.0
+# TEACHING A NEW FIXTURE (0.2.16): when the lesson's use fits a group Flowprint found but nobody named, and most of that
+# group's uses (this share or more) are in the new fixture's room, the group is the fixture: it takes the name, and its
+# uses come with it, rather than a second fixture beside it. A kept fixture of that room the use fits as well is a
+# look-alike: the person says whether the two are one.
+ADOPT_ROOM_SHARE = 0.5
 
 KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small", "other")
 
@@ -68,6 +73,11 @@ KINDS = ("toilet", "shower", "bath", "faucet", "appliance", "irrigation", "small
 # is only ever credited to, named for or split into a room that has one. A room not said falls back to its name: a
 # toilet, a shower or a bath only in a room named a bathroom (or with one already kept), anything else anywhere.
 INVENTORY_KINDS = ("toilet", "shower", "bath", "faucet", "appliance")
+# (0.2.16) A room's other water fixtures, by name: a fridge's dispenser, an ice maker, a pot filler ({"others": [...]}).
+# Each is "not found yet" until a kept fixture has its name ("Kitchen Fridge Dispenser"). Its kind, from its name:
+OTHERS = "others"
+OTHER_KIND_WORDS = (("faucet", ("sink", "faucet", "filler", "tap")), ("toilet", ("toilet", "bidet")),
+                    ("shower", ("shower",)), ("bath", ("tub", "bath")), ("irrigation", ("hose", "spigot", "sprinkler")))
 BATHROOM_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "wc")
 BATHROOM_KINDS = ("toilet", "shower", "bath")
 KIND_NAMES = {
@@ -80,6 +90,23 @@ KIND_NAMES = {
     "small": "Small Use",
     "other": "Fixture",
 }
+
+
+def other_kind(name: str) -> str:
+    """The kind of a room's other fixture, from its name: a pot filler is a faucet; a dispenser or ice maker small."""
+    low = name.casefold()
+    return next((kind for kind, words in OTHER_KIND_WORDS if any(w in low for w in words)), "small")
+
+
+def other_names(text: str | list[str] | None) -> list[str]:
+    """A room's other fixtures as a person typed them ("Fridge Dispenser, ice maker"): each once, in title case."""
+    items = text.split(",") if isinstance(text, str) else list(text or [])
+    out: list[str] = []
+    for item in items:
+        name = " ".join(w[:1].upper() + w[1:] for w in str(item).split())
+        if name and name.casefold() not in {o.casefold() for o in out}:
+            out.append(name)
+    return out
 
 
 def fingerprint(flow: float, duration: float) -> tuple[float, float]:
@@ -195,7 +222,7 @@ class Book:
         self.fixtures: dict[str, Fixture] = {}
         self.records: list[Record] = []
         # what each room has, as a person said it ({room: {kind: count}}): the house's, set from its options, not stored
-        self.inventory: dict[str, dict[str, int]] = {}
+        self.inventory: dict[str, dict] = {}
         self._ids: set[str] = set()
         self._next_fixture = 1
 
@@ -493,9 +520,11 @@ class Book:
         target.parts += [Part(p.center, p.spread) for p in fx.parts]
         return target
 
-    def taught(self, rid: str, fid: str | None = None, name: str | None = None, kind: str | None = None) -> Fixture:
+    def taught(self, rid: str, fid: str | None = None, name: str | None = None, kind: str | None = None,
+               adopt: str | None = None) -> Fixture:
         """A person ran one fixture on its own to teach it: the use is that fixture's (kept), and the fixture's shape is
-        fitted again with it. With a name and no fixture: a new kept fixture, made from this use."""
+        fitted again with it. With a name and no fixture: a new kept fixture, made from this use -- or, with `adopt`,
+        the unnamed group of uses like it (`lookalikes`), which takes the name and keeps its uses."""
         rec = next((r for r in self.records if r.id == rid), None)
         if rec is None:
             raise FixtureError(f"no use {rid}")
@@ -503,9 +532,14 @@ class Book:
             if not name:
                 raise FixtureError("teach a fixture, or name a new one")
             kind = kind or guess_kind(rec.flow, rec.duration)
-            fx = Fixture(id=self._fixture_id(), name=self._free_name_like(name), kind=kind, parts=[_taught_part(rec, kind)],
-                         confirmed=True)
-            self.fixtures[fx.id] = fx
+            if adopt is not None:
+                fx = self._get(adopt)
+                fx.name, fx.kind, fx.confirmed = self._free_name_like(name, fx.id), kind, True
+                fx.parts.append(_taught_part(rec, kind))
+            else:
+                fx = Fixture(id=self._fixture_id(), name=self._free_name_like(name), kind=kind,
+                             parts=[_taught_part(rec, kind)], confirmed=True)
+                self.fixtures[fx.id] = fx
         else:
             fx = self._get(fid)
             fx.confirmed = True
@@ -514,6 +548,36 @@ class Book:
         rec.fixture, rec.pinned = fx.id, True
         self._refit([fx])
         return fx
+
+    def lookalikes(self, rid: str, kept: bool, room: str | None = None, but: str | None = None) -> list[str]:
+        """The fixtures a use fits, nearest first: the kept ones, or the groups nobody named. With a room, only those of
+        it: a kept one named for it, a group most of whose uses are in it."""
+        rec = next((r for r in self.records if r.id == rid), None)
+        if rec is None:
+            return []
+        out = []
+        for f in self.fixtures.values():
+            if f.id == but or f.ignored or f.confirmed != kept or (d := f.distance(rec.point)) > JOIN:
+                continue
+            if room is not None:
+                if kept and not f.name.casefold().startswith(room.casefold() + " "):
+                    continue
+                if not kept:
+                    shares = self.room_shares(f.id)
+                    if not shares or shares[0][0] != room or shares[0][1] < ADOPT_ROOM_SHARE:
+                        continue
+            out.append((d, f.id))
+        return [fid for _, fid in sorted(out)]
+
+    def room_named(self, name: str | None) -> str | None:
+        """The room a fixture's name starts with ("Kitchen Fridge Dispenser": Kitchen), of the rooms Flowprint knows."""
+        if not name:
+            return None
+        low = name.casefold()
+        rooms = set(self.inventory)
+        for r in self.records:
+            rooms |= _active(r)
+        return max((room for room in rooms if low.startswith(room.casefold() + " ")), key=len, default=None)
 
     def relabel(self, rid: str, fid: str | None) -> Record:
         """Put one use with a fixture (or with none: it was no fixture's), and keep it there."""
@@ -596,16 +660,22 @@ class Book:
         return any(r.volume >= TANK_BUSY_L and t - TANK_BUSY_S <= r.end < t for r in self.records)
 
     def not_found(self) -> list[dict]:
-        """What the person said a room has that no kept fixture is yet: a sink, a toilet, a shower, a bath. (A kept
-        fixture counts for its room by its name, "Hall Bath Faucet"; two sinks of one room may well be one fixture, so
-        a kind kept once there counts as found.)"""
+        """What the person said a room has that no kept fixture is yet: a sink, a toilet, a shower, a bath, and each of
+        its other fixtures by name. (A kept fixture counts for its room by its name, "Hall Bath Faucet"; two sinks of
+        one room may well be one fixture, so a kind kept once there counts as found. An other fixture is found when a
+        kept one has its name: "Kitchen Fridge Dispenser".)"""
+        kept = [f for f in self.fixtures.values() if f.confirmed and not f.ignored]
         out = []
         for room, kinds in sorted(self.inventory.items()):
+            pre = room.casefold() + " "
             for kind in ("toilet", "shower", "bath", "faucet"):
                 n = kinds.get(kind, 0)
-                if n and not any(f.confirmed and not f.ignored and f.kind == kind and f.name.casefold().startswith(room.casefold() + " ")
-                                 for f in self.fixtures.values()):
+                if n and not any(f.kind == kind and f.name.casefold().startswith(pre) for f in kept):
                     out.append({"room": room, "kind": kind, "count": n})
+            for other in other_names(kinds.get(OTHERS)):
+                name = f"{room} {other}"
+                if not any(f.name.casefold() == name.casefold() for f in kept):
+                    out.append({"room": room, "kind": other_kind(other), "count": 1, "name": name})
         return out
 
     def _credited_rooms(self, members: list[Record], any_room: bool = False) -> dict[str, str]:
@@ -630,7 +700,7 @@ class Book:
             if len(humid) == 1 and r.duration >= SHOWER_MIN_S:
                 out[r.id] = humid.pop()
                 continue
-            typical = [room for room in _active(r) if lift[room] >= 1.0 and can(room)]
+            typical = [room for room in _active(r) if lift[room] >= 1.0 - 1e-9 and can(room)]  # (1.0 exactly can round under)
             if not typical:
                 continue
             latest = r.context.get(ROOM)

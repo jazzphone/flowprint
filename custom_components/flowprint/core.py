@@ -89,6 +89,7 @@ from .engine import (
     Timeline,
     WaterHeaterHint,
 )
+from .engine.fixtures import Part
 from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S
 
 _LOGGER = logging.getLogger(__name__)
@@ -422,7 +423,13 @@ class Flowprint:
             raise FixtureError("There's no lesson to forget")
         for item in tc.get("records", []):
             rec = next((r for r in self.book.records if r.id == item["id"]), None)
-            if item["new"]:
+            if (group := item.get("adopted")) and group["id"] in self.book.fixtures:  # the group it named: unnamed again
+                fx = self.book.fixtures[group["id"]]
+                fx.name, fx.kind, fx.confirmed = group["name"], group["kind"], False
+                fx.parts = [Part(tuple(c), tuple(sp)) for c, sp in group["parts"]]
+                if rec is not None:
+                    rec.fixture, rec.pinned = item["was"], False
+            elif item["new"]:
                 if rec is not None and rec.fixture in self.book.fixtures:
                     self.book.remove(rec.fixture)
             elif rec is not None:
@@ -434,6 +441,22 @@ class Flowprint:
         self._live_shown = None
         self.live_changed(dt_util.utcnow().timestamp())
 
+    def lesson_same(self) -> str:
+        """The fixture the last lesson made is its look-alike, already kept: they're one fixture, the kept one's name.
+        Returns that name."""
+        tc, last = self._lesson, self.last_taught or {}
+        like = last.get("like")
+        if not tc or not like or like["fixture_id"] not in self.book.fixtures or tc["fixture_id"] not in self.book.fixtures:
+            raise FixtureError("There's no new fixture from the last lesson to make one with another")
+        keep = self.book.merge(like["fixture_id"], tc["fixture_id"])
+        self._lesson = None
+        last.update({"fixture_id": keep.id, "fixture": keep.name, "merged": True})
+        self.save()
+        self.changed(fixtures=True)
+        self._live_shown = None
+        self.live_changed(dt_util.utcnow().timestamp())
+        return keep.name
+
     def _taught_done(self, t: float) -> None:
         tc, self.teaching = self.teaching, None
         self._lesson = tc
@@ -443,6 +466,7 @@ class Flowprint:
             "liters": round(tc["liters"], 2), "seconds": round(tc["seconds"]),
             "flow_lpm": round(tc["liters"] / (tc["seconds"] / 60), 2) if tc["seconds"] else None,
             "clean": tc["clean"], "at": dt_util.utc_from_timestamp(t).isoformat(),
+            "like": tc.get("like"), "adopted": tc.get("adopted", 0),
         }
         self.hass.bus.async_fire(EVENT_TAUGHT, dict(self.last_taught))
         if tc.get("announce"):
@@ -453,6 +477,12 @@ class Flowprint:
                 self._notify(f"Flowprint learned {what}", (
                     f"{self._flow_words(self.last_taught['flow_lpm'])} for {self.last_taught['seconds']} s."
                     + ("" if tc["clean"] else " Something else ran at the same time: it learned the larger of the two.")
+                    + (f" It had already seen {tc['adopted']} uses like it, unnamed: they're {what}'s now."
+                       if tc.get("adopted") else "")
+                    + (f" It runs like **{tc['like']['fixture']}**, so water alone won't tell them apart: a use that"
+                       f" could be either goes to {tc['like']['fixture']} until you've said a few were {what} on"
+                       " Running now. If they're really one fixture, press **Forget last lesson** and teach"
+                       f" {tc['like']['fixture']} instead." if tc.get("like") else "")
                     + " Not your water? Press **Forget last lesson** on the Flowprint device."))
         self.save()
         self.changed(fixtures=True)
@@ -513,8 +543,22 @@ class Flowprint:
                 self.book.relabel(rec.id, label["fixture_id"])
             if use is taught:
                 was, new = rec.fixture, tc["fixture_id"] is None
-                fx = self.book.taught(rec.id, tc["fixture_id"], tc["name"], tc["kind"])
-                tc.setdefault("records", []).append({"id": rec.id, "was": was, "new": new})
+                # (a new fixture: the group of uses like it nobody named, in its room, is it; a kept one of its room it
+                # runs like is its look-alike, for the person to say whether they're one)
+                room = self.book.room_named(tc["name"]) if new else None
+                adopt = next(iter(self.book.lookalikes(rec.id, kept=False, room=room)), None) if new and room else None
+                undo = None
+                if adopt is not None:
+                    group = self.book.fixtures[adopt]
+                    undo = {"id": adopt, "name": group.name, "kind": group.kind,
+                            "parts": [(p.center, p.spread) for p in group.parts],
+                            "uses": sum(1 for r in self.book.uses_of(adopt) if r.id != rec.id)}
+                fx = self.book.taught(rec.id, tc["fixture_id"], tc["name"], tc["kind"], adopt=adopt)
+                if new:
+                    like = next(iter(self.book.lookalikes(rec.id, kept=True, room=room, but=fx.id)), None)
+                    tc["like"] = {"fixture_id": like, "fixture": self.book.fixtures[like].name} if like else None
+                    tc["adopted"] = undo["uses"] if undo else 0
+                tc.setdefault("records", []).append({"id": rec.id, "was": was, "new": new and undo is None, "adopted": undo})
                 tc["fixture_id"] = fx.id
                 tc["uses"] += 1
                 tc["liters"] += rec.volume
