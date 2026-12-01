@@ -359,7 +359,21 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   house's book: Laundry 228, the toilets 136 / 32 / 30 again, 38 of 243 flush-shaped uses still a faucet's (1.8-2.4
   gal/min, where a fast faucet and a slow toilet meet).
 
+- **0.2.28.** **The self-check** (`engine/checks.py`): what must stay true however Flowprint learns -- an appliance
+  that counts its own water holds what its meter counted (day by day, within 0.7-1.3) and only that; no faucet faster
+  than a faucet runs; no appliance's water from while it was off; a toilet, shower or bath only in a room with one,
+  and few flush-shaped uses at a sink in a room with no toilet; no sprawl (24 parts); a night's regroup moves under
+  10%; under 15% of the water in no kept fixture. It runs every night after the regroup (a new problem is a
+  notification; the Health sensor lists every finding), on asking (`flowprint.self_check`), in the tests
+  (`tests/test_checks.py`), and on a house's own book kept in `local/` (`tools/check_book.py`,
+  `tests/test_house_replay.py`, skipped where there is none). Replayed with 0.2.26's bug put back, the house's book
+  fails it nine ways ("220 of the 228 uses Laundry's meter counted are elsewhere", each day short of the washer's
+  own count); with today's code it passes, one thing to watch (a bedroom bathroom's sink holds 8 flush-shaped uses).
+  Each meter's days are counted (`meter_days`, stored) as it reads, and again from its history on a reread.
+
 ## Testing
+
+- `tools/check_book.py local/<house>`: the self-check on a house's own book, regrouped with today's code.
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
   settling ramp. No real household's readings are committed.

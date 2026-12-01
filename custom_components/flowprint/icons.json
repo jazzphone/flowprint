@@ -96,6 +96,9 @@
     },
     "forget_lesson": {
       "service": "mdi:undo"
+    },
+    "self_check": {
+      "service": "mdi:stethoscope"
     }
   }
 }

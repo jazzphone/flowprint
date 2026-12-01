@@ -221,6 +221,15 @@ def _register_services(hass: HomeAssistant) -> None:
             fp.leaks.clear(k)
         fp.changed()
 
+    async def self_check(call: ServiceCall) -> ServiceResponse:
+        """The nightly self-check, now: what must stay true however Flowprint learns."""
+        fp = _runtime(hass)
+        return {"checked": dt_util.utcnow().isoformat(), "findings": [
+            {"check": f.check, "severity": f.severity, "text": f.text, "fixture_id": f.fixture, "numbers": f.numbers}
+            for f in fp.check()]}
+
+    hass.services.async_register(DOMAIN, "self_check", self_check, supports_response=SupportsResponse.ONLY)
+
     async def get_fixtures(call: ServiceCall) -> ServiceResponse:
         return fixtures_report(_runtime(hass), call.data.get("recent", 5))
 
@@ -298,6 +307,7 @@ def fixtures_report(fp: Flowprint, recent: int = 5) -> dict[str, Any]:
         # what a person said a room has that no kept fixture is yet (Configure -> Rooms: what's in each room)
         "not_found": book.not_found(),
         # (0.2.20) the recent uses Flowprint is least sure of, least sure first, each with what it could be
+        "health": fp.health,
         "to_verify": [{**use(r), "fixture_id": ids[0], "alternatives": ids[1:]}
                       for r, ids in book.to_verify(dt_util.utcnow().timestamp(), 10, skip=fp.verify_skipped)],
     }

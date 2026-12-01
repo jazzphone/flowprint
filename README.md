@@ -274,6 +274,22 @@ way. Two fixtures of one kind that run alike, each named for its room, are told 
 in. `flowprint.get_fixtures` gives each fixture's `habits`: its share of uses by part of the day, by weekday or
 weekend, and by people home.
 
+### Flowprint checks itself every night
+
+Flowprint learns all day; each night (3:30, after it regroups) it checks what must stay true however it learns, and
+the **Health** sensor says *OK* or what needs a look (each finding in its `findings`). A new problem also sends a
+notification. `flowprint.self_check` runs it now.
+
+- An appliance that counts its own water (a washer) holds what its meter counted, day by day, and only that.
+- No faucet holds a use faster than a faucet can run (US faucets are capped at 2.2 gal/min).
+- No appliance holds water from while its own sensor said it was off.
+- A toilet, shower or bath is kept only in a room said to have one, and a sink in a room with no toilet holds few
+  flush-shaped uses.
+- No fixture's shape sprawls; a night's regroup moves few uses; little water is left in no kept fixture.
+
+The same checks are in the tests, and `tools/check_book.py` holds a copy of a house's own book (kept in `local/`,
+which git ignores) to them, so a change that breaks one fails before it ships.
+
 ### Tell Flowprint when it's wrong
 
 Every use you put right is one Flowprint learns from: the room sensors, hot water and humidity of that use now count

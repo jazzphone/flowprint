@@ -74,6 +74,7 @@ clear_leaks:
       selector:
         select:
           options: [continuous, low_flow, too_long, refills, unusual]
+self_check:
 get_fixtures:
   fields:
     recent:

@@ -30,7 +30,8 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FlowprintConfigEntry, add: AddConfigEntryEntitiesCallback
 ) -> None:
     fp = entry.runtime_data
-    add([LastUse(fp), WaterToday(fp), ToReview(fp), OtherUsesToday(fp), OtherWaterToday(fp), OtherLastUsed(fp)])
+    add([LastUse(fp), WaterToday(fp), ToReview(fp), OtherUsesToday(fp), OtherWaterToday(fp), OtherLastUsed(fp),
+         Health(fp)])
     have: set[str] = set()
 
     @callback
@@ -115,6 +116,29 @@ class WaterToday(FlowprintEntity, SensorEntity):
     def native_value(self) -> float:
         since = self.fp.today_start()
         return round(sum(r.volume for r in self.fp.book.records if r.start >= since), 2)
+
+
+class Health(FlowprintEntity, SensorEntity):
+    """The nightly self-check (engine.checks): "OK", or how many things need a look; each finding in the attributes."""
+
+    _attr_translation_key = "health"
+    _attr_icon = "mdi:stethoscope"
+    _unrecorded_attributes = frozenset({"findings", "checked"})
+
+    def __init__(self, fp) -> None:
+        super().__init__(fp, "health")
+
+    @property
+    def native_value(self) -> str:
+        found = self.fp.health.get("findings", [])
+        if not found:
+            return "OK" if self.fp.health.get("at") else "Not checked yet"
+        problems = sum(1 for f in found if f["severity"] == "problem")
+        return f"{problems} problem{'s' if problems != 1 else ''}" if problems else f"{len(found)} to watch"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"checked": self.fp.health.get("at"), "findings": self.fp.health.get("findings", [])}
 
 
 class ToReview(FlowprintEntity, SensorEntity):

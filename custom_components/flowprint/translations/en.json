@@ -327,6 +327,9 @@
       },
       "other_last_used": {
         "name": "Last used"
+      },
+      "health": {
+        "name": "Health"
       }
     },
     "binary_sensor": {
@@ -555,6 +558,10 @@
     "forget_lesson": {
       "name": "Forget the last lesson",
       "description": "The last teaching learned someone else's water: a fixture it made goes, and uses it moved go back."
+    },
+    "self_check": {
+      "name": "Self-check",
+      "description": "Run Flowprint's nightly self-check now: what must stay true however it learns (an appliance holds what its own meter counted, no faucet runs faster than a faucet can, no toilet-shaped water in a room with no toilet, ...). Returns each finding."
     }
   }
 }

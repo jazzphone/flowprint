@@ -994,3 +994,24 @@ async def test_a_fixture_is_deleted_and_renamed_on_its_device_page(hass: HomeAss
     assert not await async_remove_config_entry_device(hass, entry, main)
     assert await async_remove_config_entry_device(hass, entry, toilet)
     assert "f1" not in fp.book.fixtures and all(r.fixture is None for r in fp.book.records)
+
+
+async def test_the_self_check_runs_on_asking_and_shows_on_the_health_sensor(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.28: flowprint.self_check runs the nightly check now; Flowprint Health says OK or what needs a look, and a
+    new problem is announced."""
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    fp = entry.runtime_data
+    assert hass.states.get("sensor.flowprint_health").state == "Not checked yet"
+    out = await hass.services.async_call(DOMAIN, "self_check", {}, blocking=True, return_response=True)
+    await hass.async_block_till_done()
+    assert out["findings"] == [] and hass.states.get("sensor.flowprint_health").state == "OK"
+    fp.book.fixtures["f1"].kind = "faucet"  # a "faucet" holding flushes: no faucet runs that fast
+    out = await hass.services.async_call(DOMAIN, "self_check", {}, blocking=True, return_response=True)
+    await hass.async_block_till_done()
+    assert [f["check"] for f in out["findings"]] == ["faucet"]
+    st = hass.states.get("sensor.flowprint_health")
+    assert st.state == "1 problem" and st.attributes["findings"][0]["severity"] == "problem"
+    from homeassistant.components.persistent_notification import _async_get_or_create_notifications
+
+    notes = _async_get_or_create_notifications(hass)
+    assert any(n["title"] == "Flowprint needs a look" for n in notes.values())

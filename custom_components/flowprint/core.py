@@ -90,6 +90,8 @@ from .engine import (
     Timeline,
     WaterHeaterHint,
 )
+from .engine.checks import DAYS as CHECK_DAYS
+from .engine.checks import Finding, self_check
 from .engine.fixtures import Part
 from .engine.hints import FAN_AFTER_S, FILL_WAIT_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
 
@@ -280,6 +282,10 @@ class Flowprint:
         self.teaching: dict[str, Any] | None = None
         self.last_taught: dict[str, Any] | None = None
         self.verify_skipped: set[str] = set()  # uses a person skipped on Verify uses (not asked again until a restart)
+        # (0.2.28) what each appliance's own meter counted, by local day ({meter: {"2026-11-30": liters}}), and the
+        # self-check's last findings
+        self.meter_days: dict[str, dict[str, float]] = {}
+        self.health: dict[str, Any] = {"at": None, "findings": []}
         self._lesson: dict[str, Any] | None = None  # the last teaching, for forget_lesson
         self.listeners: list[Callable[[], None]] = []
 
@@ -295,6 +301,8 @@ class Flowprint:
             self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
+        self.meter_days = {k: dict(v) for k, v in (data.get("meter_days") or {}).items()}
+        self.health = data.get("health") or self.health
         self.history_status = "done" if self.history_done else "waiting"
         self._hints_read = data.get("hints")  # the hints the uses' contexts were last read with
         now = dt_util.utcnow().timestamp()
@@ -334,7 +342,8 @@ class Flowprint:
         return {**self.hints.to_dict(), "context_version": CONTEXT_VERSION}
 
     def _data(self) -> dict[str, Any]:
-        return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read}
+        return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read,
+                "meter_days": self.meter_days, "health": self.health}
 
     def save(self) -> None:
         self.store.async_delay_save(self._data, SAVE_DELAY_S)
@@ -587,11 +596,25 @@ class Flowprint:
         if meter is not None and (old := event.data["old_state"]) is not None:
             self._meter_rose(meter, old, st)
 
+    def _count_meter(self, meter: MeterHint, old: State, new: State) -> None:
+        """A meter's rise, added to its local day (what the self-check holds the appliance to)."""
+        try:
+            rise = (float(new.state) - float(old.state)) * meter.to_liters
+        except ValueError:
+            return
+        if rise > 0:
+            day = dt_util.as_local(new.last_changed).date().isoformat()
+            days = self.meter_days.setdefault(meter.entity_id, {})
+            days[day] = days.get(day, 0.0) + rise
+            for old_day in sorted(days)[:-30]:  # (a month is plenty)
+                del days[old_day]
+
     def _meter_rose(self, meter: MeterHint, old: State, new: State) -> None:
         """An appliance's own meter read again: the uses since its last reading, up to what it counted, are its."""
         two = Timeline()
         two.add(old.last_changed.timestamp(), old.state)
         two.add(new.last_changed.timestamp(), new.state)
+        self._count_meter(meter, old, new)
         ids = meter_claims(self.book.records[-200:], two, meter.to_liters, self.book.not_claimable)
         if ids:
             moved = self.book.claimed(meter.entity_id, ids)
@@ -707,7 +730,29 @@ class Flowprint:
     @callback
     def _nightly(self, now: dt.datetime) -> None:
         self.book.prune(now.timestamp())
+        recent = {r.id: r.fixture for r in self.book.records if r.start >= now.timestamp() - CHECK_DAYS * 86400}
         self.regroup()
+        moved = sum(1 for r in self.book.records if r.id in recent and recent[r.id] != r.fixture)
+        self.check(moved / len(recent) if recent else None)
+
+    def check(self, moved_share: float | None = None) -> list[Finding]:
+        """The self-check (engine.checks): what must stay true however Flowprint learns. A problem not there before
+        is announced (a notification); every finding is on the Health sensor."""
+        found = self_check(self.book, dt_util.utcnow().timestamp(), meter_days=self.meter_days,
+                           moved_share=moved_share, timezone=self.hass.config.time_zone)
+        before = {(f["check"], f["text"]) for f in self.health.get("findings", [])}
+        self.health = {"at": dt_util.utcnow().isoformat(),
+                       "findings": [{"check": f.check, "severity": f.severity, "text": f.text, "fixture_id": f.fixture,
+                                     "numbers": f.numbers} for f in found]}
+        new = [f for f in found if f.severity == "problem" and (f.check, f.text) not in before]
+        if new:
+            persistent_notification.async_create(
+                self.hass, "Flowprint's nightly check found:\n\n" + "\n".join(f"- {f.text}" for f in new)
+                + "\n\nThe Flowprint Health sensor lists every finding.",
+                title="Flowprint needs a look", notification_id=f"{DOMAIN}_health")
+        self.save()
+        self.changed()
+        return found
 
     def regroup(self) -> None:
         kept = {f.id for f in self.kept()}
@@ -819,6 +864,19 @@ class Flowprint:
         for meter in self.hints.meters:  # (what each appliance's own meter counted: its uses, whatever their shape)
             if (line := lines.get(meter.entity_id)) is not None:
                 self.book.claimed(meter.entity_id, meter_claims(records, line, meter.to_liters, self.book.not_claimable))
+                days: dict[str, float] = {}
+                prev = None
+                for t, state in zip(line.times, line.states):
+                    try:
+                        v = float(state)
+                    except ValueError:
+                        continue
+                    if prev is not None and v > prev:
+                        day = dt_util.as_local(dt_util.utc_from_timestamp(t)).date().isoformat()
+                        days[day] = days.get(day, 0.0) + (v - prev) * meter.to_liters
+                    prev = v
+                self.meter_days[meter.entity_id] = {**days, **{d: v for d, v in self.meter_days.get(meter.entity_id, {}).items()
+                                                               if d not in days}}
         self._hints_read = self._hints_mark()
         self.history_status = "done"
         _LOGGER.info("Flowprint read its hint sensors again for %d uses", len(records))
