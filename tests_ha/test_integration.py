@@ -976,3 +976,21 @@ async def test_a_radars_distance_finds_its_own_target_sensor(hass: HomeAssistant
     (h,) = entry.runtime_data.hints.spots
     assert h.gate == "binary_sensor.kitchen_radar_moving_target"
     assert "binary_sensor.kitchen_radar_moving_target" in entry.runtime_data.hints.entity_ids
+
+
+async def test_a_fixture_is_deleted_and_renamed_on_its_device_page(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.24: Delete on a fixture's device page removes the fixture (its uses unsorted again); a name given there is
+    the fixture's. The Flowprint and Other devices can't be deleted."""
+    from custom_components.flowprint import async_remove_config_entry_device
+
+    entry = await setup(hass, hass_storage, book_with(kept=True))
+    fp = entry.runtime_data
+    devices = dr.async_get(hass)
+    toilet = find_device(devices, (DOMAIN, f"{ENTRY_ID}_f1"), ENTRY_ID)
+    devices.async_update_device(toilet.id, name_by_user="Hall Bath Toilet")
+    await hass.async_block_till_done()
+    assert fp.book.fixtures["f1"].name == "Hall Bath Toilet"
+    main = find_device(devices, (DOMAIN, ENTRY_ID), ENTRY_ID)
+    assert not await async_remove_config_entry_device(hass, entry, main)
+    assert await async_remove_config_entry_device(hass, entry, toilet)
+    assert "f1" not in fp.book.fixtures and all(r.fixture is None for r in fp.book.records)

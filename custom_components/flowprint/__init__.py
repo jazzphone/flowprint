@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import logging
 import statistics
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LEAK_KINDS
 from .core import Flowprint
 from .engine import KINDS, FixtureError, accept_sure, apply, recheck, recommend
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -37,7 +41,57 @@ async def async_setup_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) ->
     entry.runtime_data = fp
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
+    entry.async_on_unload(hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _device_renamed(hass, entry)))
     return True
+
+
+def _fixture_of(entry: FlowprintConfigEntry, device: dr.DeviceEntry) -> str | None:
+    """The fixture a device is ("<entry>_f7"); None for the Flowprint and Other devices."""
+    for domain, ident in device.identifiers:
+        if domain == DOMAIN and ident.startswith(f"{entry.entry_id}_") and (
+                fid := ident.removeprefix(f"{entry.entry_id}_")) != "other":
+            return fid
+    return None
+
+
+async def async_remove_config_entry_device(hass: HomeAssistant, entry: FlowprintConfigEntry,
+                                           device: dr.DeviceEntry) -> bool:
+    """(0.2.24) Delete, on a fixture's device page: the fixture goes and its uses are unsorted again (regrouped, they
+    join what they fit, or crowd into a new candidate). The Flowprint and Other devices can't be deleted."""
+    fp = entry.runtime_data
+    fid = _fixture_of(entry, device)
+    if fid is None:
+        return False
+    if fid in fp.book.fixtures:
+        fp.book.remove(fid)
+        fp.save()
+        fp.changed(fixtures=True)
+    return True
+
+
+def _device_renamed(hass: HomeAssistant, entry: FlowprintConfigEntry):
+    """(0.2.24) A fixture's device renamed on its page: the fixture takes the name (as flowprint.rename_fixture)."""
+
+    @callback
+    def renamed(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        if event.data["action"] != "update" or "name_by_user" not in event.data.get("changes", {}):
+            return
+        device = dr.async_get(hass).async_get(event.data["device_id"])
+        fp = getattr(entry, "runtime_data", None)
+        if device is None or not device.name_by_user or fp is None or (fid := _fixture_of(entry, device)) is None:
+            return
+        fx = fp.book.fixtures.get(fid)
+        if fx is None or fx.name == device.name_by_user:
+            return
+        try:
+            fp.book.rename(fid, device.name_by_user)
+        except FixtureError as err:
+            _LOGGER.warning("Couldn't rename %s to %s: %s", fx.name, device.name_by_user, err)
+            return
+        fp.save()
+        fp.changed(fixtures=True)
+
+    return renamed
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FlowprintConfigEntry) -> bool:

@@ -155,7 +155,7 @@ recommend removing one with no uses left, adding one to an appliance once a circ
 one still named for its shape ("Faucet 2") for its room, or moving another room's uses out of a fixture (kitchen uses
 that landed in a bathroom faucet that runs the same way). Hands washed right after a flush count for that toilet's
 bathroom, surer than any motion sensor, so a bathroom whose toilet you kept can get its own faucet from them. It never merges a fixture you named for a room into another
-room's. `flowprint.remove_fixture` removes one you kept by mistake.
+room's. To remove one you kept by mistake, open its device (Settings → Devices & services → Flowprint) and choose **Delete** in its ⋮ menu, or call `flowprint.remove_fixture`; renaming the device renames the fixture.
 
 Its confidence adds up the evidence: how many uses it has, how clearly one room (or its exhaust fan) goes with it, how
 strongly an appliance follows it, and whether its hot water fits (a shower is hot, a toilet cold).

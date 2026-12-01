@@ -328,6 +328,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   with the washer idle (six one evening, the Master toilet's day down to one flush). Replayed: Laundry 413 -> 223 (its
   claimed uses, exactly), the Master toilet 69 -> 135.
 
+- **0.2.24.** A fixture's device page has **Delete** (`async_remove_config_entry_device`: the fixture goes, its uses
+  unsorted; not the Flowprint or Other device), and a name given there is the fixture's (a device-registry listener
+  on `name_by_user`, as `rename_fixture`). The owner asked to delete "Faucet 2" (the Master toilet's top-ups) and
+  found no way in the UI but an action.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
