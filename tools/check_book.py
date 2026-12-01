@@ -79,7 +79,14 @@ def tuned(folder: Path) -> list:
     store = json.loads((folder / "flowprint.json").read_text())["data"]
     profiles = {k: (tuple(v[0]), tuple(v[1])) for k, v in ((store.get("tuning") or {}).get("fills") or {}).items()}
     book.regroup()
-    return tune(book, profiles, max(r.end for r in book.records), meter_days=days, timezone=tz)
+    from flowprint_engine import LeakSettings
+    from flowprint_engine.tune import tune_refills
+
+    settings = LeakSettings(timezone=tz)
+    for key, value in ((store.get("tuning") or {}).get("refills") or {}).items():
+        setattr(settings, key, tuple(value) if isinstance(value, list) else value)
+    return tune(book, profiles, max(r.end for r in book.records), meter_days=days, timezone=tz) + \
+        tune_refills(book, settings)
 
 
 def main() -> int:

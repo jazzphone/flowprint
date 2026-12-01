@@ -288,7 +288,8 @@ notification. `flowprint.self_check` runs it now.
 - No fixture's shape sprawls; a night's regroup moves few uses; little water is left in no kept fixture.
 
 **And it tunes its own numbers, within those checks.** After the check, it proposes the numbers first set from one
-house's measurements again from yours (each appliance's fill: how fast and how long), within limits it never leaves,
+house's measurements again from yours (each appliance's fill: how fast and how long; the refill leak check, only ever
+toward catching more, and only if every past episode still alerts), within limits it never leaves,
 tries each on a copy of your uses, and keeps it only if no check is worse there. A change followed by a new problem
 the next night is put back. The Health sensor lists what it tuned (`tuned`, `tuning_log`); `flowprint.tune` runs it
 now. It never changes your own settings.

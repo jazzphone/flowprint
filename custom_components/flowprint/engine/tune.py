@@ -10,16 +10,22 @@ What it tunes:
   - fills: each appliance's own fill shape (flow and length), from its fills (FILL) -- the 5th to 95th percentile,
     a FILL_MARGIN wider, within FILL_LIMITS, once it has MIN_FILLS. A narrower shape takes fills that ran unlike its
     own away from it (on the copy: their FILL dropped); a wider one lets new uses in from then on.
+  - refills (0.2.30): the leak check's top-up (engine.leaks, Repeated refills) -- how many alike it takes, how big
+    and how long one may be, the longest gap -- only ever sharper (`propose_refills`), from the house's own episodes
+    (the alerts it would have given, replayed over the book). A leak check mustn't go deaf: a step is kept only if,
+    replayed, it still alerts for every episode it alerts for now, and for at most EXTRA_ALERTS more.
 What it never tunes: a person's settings (spots, an appliance's watts, what a room has), and what the checks hold.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from .checks import self_check
 from .fixtures import Book, _flow
 from .hints import FILL, FILL_LPM, FILL_S
+from .leaks import LeakSettings, LeakWatch
 from .units import GPM
 
 FILL_LIMITS = ((0.2 * GPM, 1.6 * GPM), (15.0, 300.0))  # never outside: (L/min), (s)
@@ -40,6 +46,13 @@ class Tuned:
     kept: bool
     why: str
     numbers: dict = field(default_factory=dict)
+
+
+REFILL_KEYS = ("refills", "refills_max_l", "refills_max_s", "refills_gap_s")
+REFILL_LIMITS = {"refills": 4, "refills_max_l": 1.0 * GPM, "refills_max_s": 300.0, "refills_gap_s": 3 * 3600.0}
+MIN_EPISODES = 3
+EXTRA_ALERTS = 1
+EDGE = 0.8  # an episode this near a limit (as a share of it) is a reason to widen it
 
 
 def _q(values: list[float], q: float) -> float:
@@ -83,6 +96,68 @@ def _copy(book: Book) -> Book:
 def _problems(book: Book, now: float, meter_days, timezone: str) -> set[tuple[str, str]]:
     return {(f.check, f.text) for f in self_check(book, now, meter_days=meter_days, timezone=timezone)
             if f.severity == "problem"}
+
+
+def refill_episodes(book: Book, settings: LeakSettings) -> list:
+    """The Repeated refills alerts these numbers would have given over the book, replayed use by use."""
+    watch = LeakWatch(book, settings)
+    out = []
+    for rec in sorted(book.records, key=lambda r: r.start):
+        watch._expire(rec.start)
+        if (alert := watch._refills(rec)) is not None:
+            out.append(alert)
+    return out
+
+
+def propose_refills(book: Book, settings: LeakSettings) -> tuple[list[tuple[str, object]], int] | None:
+    """Steps toward a sharper refills check, each on its own, from the house's own episodes (only with MIN_EPISODES):
+    one top-up fewer to alert (never under REFILL_LIMITS["refills"]); a bigger or longer top-up, or a longer gap, when
+    the episodes come near the limit (half again their 95th percentile, twice their gap). Never narrower: one toilet's
+    episodes say nothing of another's top-up (on one house the Master's were 0.13 gal, and replayed at 4 top-ups, the
+    guest toilet's looked like 0.41-0.45 gal)."""
+    episodes = refill_episodes(book, settings)
+    if len(episodes) < MIN_EPISODES:
+        return None
+    by_id = {r.id: r for r in book.records}
+    draws = [by_id[u] for a in episodes for u in a.uses if u in by_id]
+    gaps = []
+    for a in episodes:
+        rs = sorted((by_id[u] for u in a.uses if u in by_id), key=lambda r: r.start)
+        gaps += [b.start - c.start for c, b in pairwise(rs)]
+    lim, steps = REFILL_LIMITS, []
+    if settings.refills > lim["refills"]:
+        steps.append(("refills", settings.refills - 1))
+    for key, values in (("refills_max_l", [r.volume for r in draws]), ("refills_max_s", [r.duration for r in draws])):
+        high = _q(values, 0.95)
+        if high > EDGE * getattr(settings, key):
+            steps.append((key, min(lim[key], high * 1.5)))
+    lo, hi = settings.refills_gap_s
+    if gaps and max(gaps) > EDGE * hi:
+        steps.append(("refills_gap_s", (lo, min(lim["refills_gap_s"], max(gaps) * 2))))
+    return [(k, v) for k, v in steps if v != getattr(settings, k)], len(episodes)
+
+
+def tune_refills(book: Book, settings: LeakSettings) -> list[Tuned]:
+    """Each step toward a sharper refills check, replayed over the book: kept if every episode still alerts, and at
+    most EXTRA_ALERTS more."""
+    proposed = propose_refills(book, settings)
+    if proposed is None:
+        return []
+    steps, n = proposed
+    base = refill_episodes(book, settings)
+    out = []
+    for key, value in steps:
+        trial = LeakSettings(**{**{f: getattr(settings, f) for f in settings.__dataclass_fields__}, key: value})
+        got = refill_episodes(book, trial)
+        lost = [a for a in base if not any(set(a.uses) & set(b.uses) for b in got)]
+        extra = [b for b in got if not any(set(a.uses) & set(b.uses) for a in base)]
+        kept = not lost and len(extra) <= EXTRA_ALERTS
+        why = (("every episode still alerts" + (f", and {len(extra)} more" if extra else "")) if kept else
+               "; ".join(x for x in (f"{len(lost)} episode{'s' if len(lost) != 1 else ''} would no longer alert" if lost
+                                     else "", f"{len(extra)} more alerts" if len(extra) > EXTRA_ALERTS else "") if x))
+        out.append(Tuned(f"refills {key}", getattr(settings, key), value, kept, why,
+                         {"episodes": n, "lost": len(lost), "extra": len(extra)}))
+    return out
 
 
 def tune(book: Book, profiles: dict[str, Profile], now: float, *, meter_days=None,

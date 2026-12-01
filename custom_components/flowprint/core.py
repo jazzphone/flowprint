@@ -94,7 +94,7 @@ from .engine.checks import DAYS as CHECK_DAYS
 from .engine.checks import Finding, self_check
 from .engine.fixtures import Part
 from .engine.hints import FAN_AFTER_S, FILL_WAIT_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
-from .engine.tune import Tuned, tune
+from .engine.tune import REFILL_KEYS, Tuned, tune, tune_refills
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -294,7 +294,7 @@ class Flowprint:
         self.health: dict[str, Any] = {"at": None, "findings": []}
         # (0.2.29) the numbers Flowprint tuned itself (engine.tune): {"fills": {appliance: profile}, "previous": the
         # ones before the last change, "changed": when, "log": what it tried, newest last}
-        self.tuning: dict[str, Any] = {"fills": {}, "previous": None, "changed": None, "log": []}
+        self.tuning: dict[str, Any] = {"fills": {}, "refills": {}, "previous": None, "changed": None, "log": []}
         self._lesson: dict[str, Any] | None = None  # the last teaching, for forget_lesson
         self.listeners: list[Callable[[], None]] = []
 
@@ -314,6 +314,7 @@ class Flowprint:
         self.health = data.get("health") or self.health
         self.tuning = {**self.tuning, **(data.get("tuning") or {})}
         self.hints.fill_profiles = _profiles(self.tuning["fills"])
+        self._apply_refills()
         self.history_status = "done" if self.history_done else "waiting"
         self._hints_read = data.get("hints")  # the hints the uses' contexts were last read with
         now = dt_util.utcnow().timestamp()
@@ -607,6 +608,13 @@ class Flowprint:
         if meter is not None and (old := event.data["old_state"]) is not None:
             self._meter_rose(meter, old, st)
 
+    def _apply_refills(self) -> None:
+        """The refills check's tuned numbers (engine.tune, only ever sharper), on the leak watch's settings."""
+        defaults = LeakSettings()
+        for key in REFILL_KEYS:
+            value = (self.tuning.get("refills") or {}).get(key, getattr(defaults, key))
+            setattr(self.settings, key, tuple(value) if isinstance(value, list) else value)
+
     def _count_meter(self, meter: MeterHint, old: State, new: State) -> None:
         """A meter's rise, added to its local day (what the self-check holds the appliance to)."""
         try:
@@ -756,21 +764,31 @@ class Flowprint:
         changed = self.tuning.get("changed")
         recent = changed is not None and now - dt.datetime.fromisoformat(changed) < dt.timedelta(hours=30)
         if new_problem and recent and self.tuning.get("previous") is not None:  # (last night's change: put it back)
-            self.tuning["fills"], self.tuning["previous"] = self.tuning["previous"], None
+            prev = self.tuning["previous"]
+            self.tuning["fills"] = prev.get("fills", {}) if "fills" in prev or "refills" in prev else prev
+            self.tuning["refills"] = prev.get("refills", {}) if "refills" in prev else self.tuning.get("refills", {})
+            self.tuning["previous"] = None
             self.hints.fill_profiles = _profiles(self.tuning["fills"])
+            self._apply_refills()
             log.append({"at": now.isoformat(), "what": "put back", "why": "a new problem after the last change"})
             del log[:-20]
             self.save()
             return []
         tried = tune(self.book, self.hints.fill_profiles, now.timestamp(), meter_days=self.meter_days,
                      timezone=self.hass.config.time_zone)
+        tried += tune_refills(self.book, self.settings)
         kept = [t for t in tried if t.kept]
         if kept:
-            self.tuning["previous"] = dict(self.tuning["fills"])
+            self.tuning["previous"] = {"fills": dict(self.tuning["fills"]), "refills": dict(self.tuning.get("refills", {}))}
             for t in kept:
-                self.tuning["fills"][t.what.removeprefix("fills ")] = [list(t.after[0]), list(t.after[1])]
+                if t.what.startswith("fills "):
+                    self.tuning["fills"][t.what.removeprefix("fills ")] = [list(t.after[0]), list(t.after[1])]
+                else:  # "refills <setting>"
+                    v = t.after
+                    self.tuning.setdefault("refills", {})[t.what.removeprefix("refills ")] = list(v) if isinstance(v, tuple) else v
             self.tuning["changed"] = now.isoformat()
             self.hints.fill_profiles = _profiles(self.tuning["fills"])
+            self._apply_refills()
         for t in tried:
             log.append({"at": now.isoformat(), "what": t.what, "before": t.before, "after": t.after, "kept": t.kept,
                         "why": t.why, "numbers": t.numbers})

@@ -140,7 +140,8 @@ class Health(FlowprintEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         t = self.fp.tuning
         return {"checked": self.fp.health.get("at"), "findings": self.fp.health.get("findings", []),
-                "tuned": t.get("fills", {}), "tuned_at": t.get("changed"), "tuning_log": t.get("log", [])[-5:]}
+                "tuned": {**t.get("fills", {}), **{f"refills {k}": v for k, v in (t.get("refills") or {}).items()}},
+                "tuned_at": t.get("changed"), "tuning_log": t.get("log", [])[-5:]}
 
 
 class ToReview(FlowprintEntity, SensorEntity):

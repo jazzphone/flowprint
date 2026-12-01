@@ -74,3 +74,45 @@ def test_a_proposal_that_makes_a_check_worse_is_not_kept(monkeypatch):
     monkeypatch.setattr(tuning, "_problems", problems)
     (t,) = tuning.tune(book, {}, max(r.end for r in book.records))
     assert not t.kept and t.why == "the washer lost its water"
+
+
+# --- 0.2.30: the refills check, only ever sharper -------------------------------------------------------------------------
+
+from flowprint_engine import LeakSettings
+
+
+def leaky(book, gal, every_min, n, at, secs=6):
+    for i in range(n):
+        t = T0 + at + i * every_min * 60
+        book.add(Use(start=t, end=t + secs, flow=gal * GPM / secs * 60, peak=gal * GPM / secs * 60, volume=gal * GPM), {})
+
+
+def test_a_refills_step_is_kept_only_if_every_episode_still_alerts_and_few_more_do():
+    book = Book()
+    for k in range(4):  # four episodes of a toilet's top-ups, 0.14 gal every 10 minutes
+        leaky(book, 0.14, 10, 8, at=k * 86400)
+    from flowprint_engine.tune import refill_episodes, tune_refills
+
+    settings = LeakSettings()
+    assert len(refill_episodes(book, settings)) == 4
+    tried = {t.what: t for t in tune_refills(book, settings)}
+    assert tried["refills refills"].kept and tried["refills refills"].after == 4  # (sooner, and nothing more)
+    for k in range(3):  # a sink's three alike quick draws, now and then: a fourth top-up's worth of alarms
+        leaky(book, 0.14, 12, 4, at=k * 86400 + 50000)  # (after the 12-hour hold)
+    tried = {t.what: t for t in tune_refills(book, settings)}
+    assert not tried["refills refills"].kept and "more alerts" in tried["refills refills"].why
+
+
+def test_refills_numbers_only_widen_when_the_episodes_come_near_them_never_narrow():
+    from flowprint_engine.tune import propose_refills
+
+    book = Book()
+    for k in range(3):
+        leaky(book, 0.14, 10, 8, at=k * 86400)
+    steps, _ = propose_refills(book, LeakSettings())
+    assert [k for k, _ in steps] == ["refills"]  # (0.14 gal is far from the 0.5 gal limit: left as it is)
+    book = Book()
+    for k in range(3):
+        leaky(book, 0.45, 10, 8, at=k * 86400)  # a bigger tank's top-ups, near the limit
+    steps = dict(propose_refills(book, LeakSettings())[0])
+    assert steps["refills_max_l"] > LeakSettings().refills_max_l

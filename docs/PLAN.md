@@ -380,6 +380,14 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   person's settings, and what the checks hold. The Health sensor shows what it tuned and its last tries;
   `flowprint.tune` runs it now; `tools/check_book.py` prints what a house's tuning would do.
 
+- **0.2.30.** The tuning takes on **Repeated refills** (`tune_refills`): one top-up fewer to alert (never under 4), a
+  bigger or longer top-up or a longer gap when the house's own episodes come near the limit -- only ever sharper,
+  never narrower, each step replayed over the book (`refill_episodes`) and kept only if every episode still alerts and
+  at most one more does. Why not narrower: the house's six episodes (49 top-ups) were all one toilet's, 0.13 gal,
+  under 101 s; fitted to them (0.37 gal, 140 s, gaps up to 69 minutes) the check would have gone deaf to another
+  toilet's bigger top-ups -- and replayed at four top-ups, the guest toilet's looked like 0.41-0.45 gal every ~33
+  minutes (11-15, 11-26). On the house tonight: 5 -> 4 tried and not kept (an episode lost, two more alerts).
+
 ## Testing
 
 - `tools/check_book.py local/<house>`: the self-check on a house's own book, regrouped with today's code.
