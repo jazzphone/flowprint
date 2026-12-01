@@ -690,6 +690,12 @@ def test_a_washers_own_meter_claims_its_fills_whatever_their_shape():
     assert book.meter_fixture(key) == laundry.id and rinse.fixture == laundry.id and rinse.context[key] == "on"
     book.regroup()
     assert rinse.fixture == laundry.id and flush.fixture == toilet.id and sink.fixture == faucet.id
+    # 0.2.23: a use the washer's meter didn't count isn't the washer's, though shaped like its fills
+    idle = book.add(uses(1, 2.3, 56, 66, at=4 * 10**6)[0], {})
+    assert idle.fixture != laundry.id
+    book.regroup()
+    assert idle.fixture != laundry.id and all(
+        r.context.get(key) == "on" for r in book.uses_of(laundry.id) if r is not None)
 
 
 # --- 0.2.18: spots ------------------------------------------------------------------------------------------------------

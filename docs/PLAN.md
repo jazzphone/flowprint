@@ -323,6 +323,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   Sink 40-100 and Fridge 120-160 (wider than measured: the radar's readings jump in 0.75 m steps). A reading in
   neither range, with its target detected, is no one at either spot.
 
+- **0.2.23.** A use an appliance's own meter didn't count isn't that appliance's (`_meter_kept`): the meter counts all
+  its water. Claimed by 0.2.17, the house's washer-dryer had 413 uses and took toilet flushes a little like its fills
+  with the washer idle (six one evening, the Master toilet's day down to one flush). Replayed: Laundry 413 -> 223 (its
+  claimed uses, exactly), the Master toilet 69 -> 135.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

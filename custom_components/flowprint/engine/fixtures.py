@@ -774,7 +774,7 @@ class Book:
         """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
         look-alikes, the one its hints match."""
         for key in self.meters:
-            if rec.context.get(key) == "on" and (fid := self.meter_fixture(key)) and any(f.id == fid for f in fixtures):
+            if rec.context.get(key) == "on" and (fid := self._meter_fix(key)) and any(f.id == fid for f in fixtures):
                 return fid
         fits = self._fits(rec, fixtures, profiles)
         return fits[0] if fits else None
@@ -811,7 +811,7 @@ class Book:
         p = rec.point
         near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN], rec.context)
         if by_room:
-            near = self._room_kept(near, rec)
+            near = self._room_kept(self._meter_kept(near, rec), rec)
         if len(near) <= 1:
             return [f.id for f, _ in near]
         values = _values(profiles)
@@ -869,6 +869,22 @@ class Book:
         profiles = self._profiles(kept)
         values, ctx = _values(profiles), dict(context or {})
         return [f.id for f, _ in sorted(near, key=lambda fd: _score(fd[0], fd[1], ctx, profiles, values))][:most]
+
+    def _meter_kept(self, near: list, rec: Record) -> list:
+        """(0.2.23) Not an appliance whose own meter didn't count the use: the meter counts all its water, so a use it
+        didn't claim isn't its. (Claimed by 0.2.17, the house's washer-dryer had hundreds of uses, and took toilet
+        flushes shaped a little like its fills, the washer idle.)"""
+        gone = {fid for key in self.meters if rec.context.get(key) != "on" and (fid := self._meter_fix(key))}
+        return [(f, d) for f, d in near if f.id not in gone] if gone else near
+
+    def _meter_fix(self, key: str) -> str | None:
+        """meter_fixture, kept while the uses don't change (a regroup asks it for every use)."""
+        cache = getattr(self, "_meter_cache", None)
+        stamp = (len(self.records), sum(1 for f in self.fixtures.values() if f.confirmed))
+        if cache is None or cache[0] != stamp:
+            cache = (stamp, {k: self.meter_fixture(k) for k in self.meters})
+            self._meter_cache = cache
+        return cache[1].get(key)
 
     def _room_kept(self, near: list, rec: Record) -> list:
         """(0.2.20) Of look-alikes -- kept fixtures of one kind, each named for its room, that a use fits alike -- the
