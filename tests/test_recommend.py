@@ -827,3 +827,25 @@ def test_two_spots_on_one_radar_by_their_ranges_the_sink_near_and_the_fridge_pas
                               (3000, "30", {SPOTS_EMPTY: "Fridge,Kitchen Sink"})):  # (nearer than the sink: neither)
         d.add(T0 + at, reading)
         assert hints.spot_context(T0 + at + 100, T0 + at + 130, lines) == want, reading
+
+
+def test_a_running_dishwasher_takes_the_fills_shaped_like_its_own_and_an_idle_one_none():
+    """0.2.25: the house's dishwasher fill (a 4-minute trickle, its circuit on) had gone to the kitchen faucet's 634 uses."""
+    book = Book()
+    dw = "sensor.dishwasher_power"
+    for u in uses(80, 0.3, 120, 90):  # the sink, sometimes a slow long run
+        book.add(u, {**ctx("Kitchen"), dw: "off"})
+    for u in uses(6, 0.07, 230, 91, at=10**6):
+        book.add(u, {**ctx("Kitchen"), dw: "on"})
+    book.regroup()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    other = next(f for f in book.fixtures.values() if f.id != faucet.id)
+    book.rename(other.id, "Dishwasher")
+    book.set_kind(other.id, "appliance")
+    book.appliances = {dw: "Dishwasher"}
+    from flowprint_engine.fixtures import Part
+    faucet.parts.append(Part(other.parts[0].center, (3.0, 3.0)))  # (the faucet wide enough to fit a trickle too)
+    fill = book.add(uses(1, 0.07, 225, 92, at=2 * 10**6)[0], {**ctx("Kitchen"), dw: "on"})
+    idle = book.add(uses(1, 0.07, 225, 93, at=2 * 10**6 + 3600)[0], {**ctx("Kitchen"), dw: "off"})
+    assert fill.fixture == other.id and idle.fixture == faucet.id

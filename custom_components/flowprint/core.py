@@ -260,6 +260,7 @@ class Flowprint:
         self.book.inventory = dict(opts.get(CONF_INVENTORY) or {})
         self.book.meters = {h.entity_id for h in self.hints.meters}
         self.book.spot_fixtures = spot_fixtures(dict(opts))
+        self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
         self.splitter = Splitter()
         self.leaks = LeakWatch(self.book, self.settings)
         self.timelines: dict[str, Timeline] = {}
@@ -291,6 +292,7 @@ class Flowprint:
             self.book.inventory = dict(self.entry.options.get(CONF_INVENTORY) or {})
             self.book.meters = {h.entity_id for h in self.hints.meters}
             self.book.spot_fixtures = spot_fixtures(dict(self.entry.options))
+            self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
             self.leaks = LeakWatch(self.book, self.settings)
         self.history_done = bool(data.get("history_done"))
         self.history_status = "done" if self.history_done else "waiting"

@@ -255,6 +255,9 @@ class Book:
         # (0.2.18) each spot's fixture ({"Kitchen Sink": "f2"}): a use no one was at the spot for isn't that fixture's,
         # when it fits another; the house's, set from its options, not stored
         self.spot_fixtures: dict[str, str] = {}
+        # (0.2.25) each appliance hint's name ({entity id: "Dishwasher"}): the kept appliance of that name is the one it
+        # says runs; the house's, set from its hints, not stored
+        self.appliances: dict[str, str] = {}
         self._ids: set[str] = set()
         self._next_fixture = 1
 
@@ -811,7 +814,7 @@ class Book:
         p = rec.point
         near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN], rec.context)
         if by_room:
-            near = self._room_kept(self._meter_kept(near, rec), rec)
+            near = self._room_kept(self._appliance_kept(self._meter_kept(near, rec), rec), rec)
         if len(near) <= 1:
             return [f.id for f, _ in near]
         values = _values(profiles)
@@ -876,6 +879,22 @@ class Book:
         flushes shaped a little like its fills, the washer idle.)"""
         gone = {fid for key in self.meters if rec.context.get(key) != "on" and (fid := self._meter_fix(key))}
         return [(f, d) for f, d in near if f.id not in gone] if gone else near
+
+    def _appliance_kept(self, near: list, rec: Record) -> list:
+        """(0.2.25) An appliance whose own hint (its power, its "running") was off isn't the one that used the water;
+        one that was on, and the use fits, is: of the fixtures it fits, only the running appliances stay. (On one house
+        the dishwasher's fills, a 4-minute trickle, went to the kitchen faucet's 634 uses over its 9, its circuit on.)
+        An appliance is the kept fixture named as its hint is ("Dishwasher")."""
+        if not self.appliances or len(near) <= 1:
+            return near
+        by_name = {f.name.casefold(): f.id for f, _ in near if f.confirmed and not f.ignored and f.kind == "appliance"}
+        on, off = set(), set()
+        for key, name in self.appliances.items():
+            if (fid := by_name.get(name.casefold())) is not None and key in rec.context:
+                (on if rec.context[key] == "on" else off).add(fid)
+        kept = [(f, d) for f, d in near if f.id not in off - on] or near
+        running = [(f, d) for f, d in kept if f.id in on]
+        return running or kept
 
     def _meter_fix(self, key: str) -> str | None:
         """meter_fixture, kept while the uses don't change (a regroup asks it for every use)."""

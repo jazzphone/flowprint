@@ -333,6 +333,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   on `name_by_user`, as `rename_fixture`). The owner asked to delete "Faucet 2" (the Master toilet's top-ups) and
   found no way in the UI but an action.
 
+- **0.2.25.** An appliance's own hint settles it (`_appliance_kept`; the kept appliance named as the hint is): off, a
+  use isn't its; on, a use that fits it is its, over the other fixtures it fits. The house's dishwasher ran 6:33-7:43
+  PM on 2026-11-30 and its fill at 7:25 (0.05 gal/min for 209 s, its usual shape) went to the kitchen faucet: 634
+  uses over its 9. Replayed: the dishwasher 6 -> 13 uses. (The meter shows little of a dishwasher's water: 0.1-0.3 gal
+  a fill, a few fills a run.)
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
