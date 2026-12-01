@@ -123,7 +123,7 @@ class Health(FlowprintEntity, SensorEntity):
 
     _attr_translation_key = "health"
     _attr_icon = "mdi:stethoscope"
-    _unrecorded_attributes = frozenset({"findings", "checked"})
+    _unrecorded_attributes = frozenset({"findings", "checked", "tuned", "tuned_at", "tuning_log"})
 
     def __init__(self, fp) -> None:
         super().__init__(fp, "health")
@@ -138,7 +138,9 @@ class Health(FlowprintEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"checked": self.fp.health.get("at"), "findings": self.fp.health.get("findings", [])}
+        t = self.fp.tuning
+        return {"checked": self.fp.health.get("at"), "findings": self.fp.health.get("findings", []),
+                "tuned": t.get("fills", {}), "tuned_at": t.get("changed"), "tuning_log": t.get("log", [])[-5:]}
 
 
 class ToReview(FlowprintEntity, SensorEntity):

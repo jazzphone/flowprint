@@ -230,6 +230,15 @@ def _register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(DOMAIN, "self_check", self_check, supports_response=SupportsResponse.ONLY)
 
+    async def tune(call: ServiceCall) -> ServiceResponse:
+        """The nightly tuning, now: each proposal, tried on a copy, kept if no check is worse."""
+        fp = _runtime(hass)
+        tried = fp.retune(fp.check())
+        return {"tried": [{"what": t.what, "before": t.before, "after": t.after, "kept": t.kept, "why": t.why,
+                           "numbers": t.numbers} for t in tried], "tuned": fp.tuning.get("fills", {})}
+
+    hass.services.async_register(DOMAIN, "tune", tune, supports_response=SupportsResponse.ONLY)
+
     async def get_fixtures(call: ServiceCall) -> ServiceResponse:
         return fixtures_report(_runtime(hass), call.data.get("recent", 5))
 

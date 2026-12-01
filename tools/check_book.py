@@ -7,7 +7,8 @@ appliances' meter history into a folder under local/ (git ignores it: a house's 
   local/house/options.json     {"options": <the config entry's options>, "time_zone": "America/New_York"}
   local/house/meter.json       the REST history of each appliance meter (GET /api/history/period/...), optional
 
-  python tools/check_book.py local/house          # regroup with today's code, then every check; exit 1 on a problem
+  python tools/check_book.py local/house          # regroup with today's code, every check (exit 1 on a problem),
+                                                  # and what tonight's tuning would try and keep
 
 tests/test_house_replay.py runs it on every folder under local/ that has one, so the suite holds each house you keep
 to it; on a machine without one (GitHub's), it skips.
@@ -70,14 +71,28 @@ def check(folder: Path) -> list:
     return self_check(book, end, meter_days=days, moved_share=moved, timezone=tz)
 
 
+def tuned(folder: Path) -> list:
+    """What tonight's tuning would try on the house, and keep (engine.tune)."""
+    from flowprint_engine.tune import tune
+
+    book, days, tz = load(folder)
+    store = json.loads((folder / "flowprint.json").read_text())["data"]
+    profiles = {k: (tuple(v[0]), tuple(v[1])) for k, v in ((store.get("tuning") or {}).get("fills") or {}).items()}
+    book.regroup()
+    return tune(book, profiles, max(r.end for r in book.records), meter_days=days, timezone=tz)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
-    found = check(ap.parse_args().folder)
+    folder = ap.parse_args().folder
+    found = check(folder)
     for f in found:
         print(f"[{f.severity}] {f.check}: {f.text}")
     if not found:
         print("OK: every check holds")
+    for t in tuned(folder):
+        print(f"tune {t.what}: {t.before} -> {t.after}: {'kept' if t.kept else 'not kept'} ({t.why})")
     return 1 if any(f.severity == "problem" for f in found) else 0
 
 

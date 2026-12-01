@@ -287,6 +287,12 @@ notification. `flowprint.self_check` runs it now.
   flush-shaped uses.
 - No fixture's shape sprawls; a night's regroup moves few uses; little water is left in no kept fixture.
 
+**And it tunes its own numbers, within those checks.** After the check, it proposes the numbers first set from one
+house's measurements again from yours (each appliance's fill: how fast and how long), within limits it never leaves,
+tries each on a copy of your uses, and keeps it only if no check is worse there. A change followed by a new problem
+the next night is put back. The Health sensor lists what it tuned (`tuned`, `tuning_log`); `flowprint.tune` runs it
+now. It never changes your own settings.
+
 The same checks are in the tests, and `tools/check_book.py` holds a copy of a house's own book (kept in `local/`,
 which git ignores) to them, so a change that breaks one fails before it ships.
 

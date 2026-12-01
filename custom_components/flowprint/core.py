@@ -94,6 +94,7 @@ from .engine.checks import DAYS as CHECK_DAYS
 from .engine.checks import Finding, self_check
 from .engine.fixtures import Part
 from .engine.hints import FAN_AFTER_S, FILL_WAIT_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
+from .engine.tune import Tuned, tune
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,6 +209,11 @@ def distance_gate(hass: HomeAssistant, eid: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+def _profiles(stored: dict[str, Any]) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
+    """Tuned fill shapes as stored (lists) to the hints' tuples."""
+    return {k: (tuple(v[0]), tuple(v[1])) for k, v in (stored or {}).items()}
+
+
 def spot_fixtures(options: dict[str, Any]) -> dict[str, str]:
     return {sp["spot"]: sp["fixture"] for sp in options.get(CONF_SPOTS, []) if sp.get("fixture")}
 
@@ -286,6 +292,9 @@ class Flowprint:
         # self-check's last findings
         self.meter_days: dict[str, dict[str, float]] = {}
         self.health: dict[str, Any] = {"at": None, "findings": []}
+        # (0.2.29) the numbers Flowprint tuned itself (engine.tune): {"fills": {appliance: profile}, "previous": the
+        # ones before the last change, "changed": when, "log": what it tried, newest last}
+        self.tuning: dict[str, Any] = {"fills": {}, "previous": None, "changed": None, "log": []}
         self._lesson: dict[str, Any] | None = None  # the last teaching, for forget_lesson
         self.listeners: list[Callable[[], None]] = []
 
@@ -303,6 +312,8 @@ class Flowprint:
         self.history_done = bool(data.get("history_done"))
         self.meter_days = {k: dict(v) for k, v in (data.get("meter_days") or {}).items()}
         self.health = data.get("health") or self.health
+        self.tuning = {**self.tuning, **(data.get("tuning") or {})}
+        self.hints.fill_profiles = _profiles(self.tuning["fills"])
         self.history_status = "done" if self.history_done else "waiting"
         self._hints_read = data.get("hints")  # the hints the uses' contexts were last read with
         now = dt_util.utcnow().timestamp()
@@ -343,7 +354,7 @@ class Flowprint:
 
     def _data(self) -> dict[str, Any]:
         return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read,
-                "meter_days": self.meter_days, "health": self.health}
+                "meter_days": self.meter_days, "health": self.health, "tuning": self.tuning}
 
     def save(self) -> None:
         self.store.async_delay_save(self._data, SAVE_DELAY_S)
@@ -733,7 +744,40 @@ class Flowprint:
         recent = {r.id: r.fixture for r in self.book.records if r.start >= now.timestamp() - CHECK_DAYS * 86400}
         self.regroup()
         moved = sum(1 for r in self.book.records if r.id in recent and recent[r.id] != r.fixture)
-        self.check(moved / len(recent) if recent else None)
+        found = self.check(moved / len(recent) if recent else None)
+        self.retune(found)
+
+    def retune(self, found: list[Finding]) -> list[Tuned]:
+        """After the check: a change tuned last night followed by a new problem is put back; else the numbers are
+        proposed again, tried on a copy, and kept if no check is worse (engine.tune)."""
+        now = dt_util.utcnow()
+        log = self.tuning.setdefault("log", [])
+        new_problem = any(f.severity == "problem" for f in found) and self.health.get("new_problems")
+        changed = self.tuning.get("changed")
+        recent = changed is not None and now - dt.datetime.fromisoformat(changed) < dt.timedelta(hours=30)
+        if new_problem and recent and self.tuning.get("previous") is not None:  # (last night's change: put it back)
+            self.tuning["fills"], self.tuning["previous"] = self.tuning["previous"], None
+            self.hints.fill_profiles = _profiles(self.tuning["fills"])
+            log.append({"at": now.isoformat(), "what": "put back", "why": "a new problem after the last change"})
+            del log[:-20]
+            self.save()
+            return []
+        tried = tune(self.book, self.hints.fill_profiles, now.timestamp(), meter_days=self.meter_days,
+                     timezone=self.hass.config.time_zone)
+        kept = [t for t in tried if t.kept]
+        if kept:
+            self.tuning["previous"] = dict(self.tuning["fills"])
+            for t in kept:
+                self.tuning["fills"][t.what.removeprefix("fills ")] = [list(t.after[0]), list(t.after[1])]
+            self.tuning["changed"] = now.isoformat()
+            self.hints.fill_profiles = _profiles(self.tuning["fills"])
+        for t in tried:
+            log.append({"at": now.isoformat(), "what": t.what, "before": t.before, "after": t.after, "kept": t.kept,
+                        "why": t.why, "numbers": t.numbers})
+        del log[:-20]
+        self.save()
+        self.changed()
+        return tried
 
     def check(self, moved_share: float | None = None) -> list[Finding]:
         """The self-check (engine.checks): what must stay true however Flowprint learns. A problem not there before
@@ -745,6 +789,7 @@ class Flowprint:
                        "findings": [{"check": f.check, "severity": f.severity, "text": f.text, "fixture_id": f.fixture,
                                      "numbers": f.numbers} for f in found]}
         new = [f for f in found if f.severity == "problem" and (f.check, f.text) not in before]
+        self.health["new_problems"] = len(new)
         if new:
             persistent_notification.async_create(
                 self.hass, "Flowprint's nightly check found:\n\n" + "\n".join(f"- {f.text}" for f in new)

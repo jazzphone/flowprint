@@ -1015,3 +1015,31 @@ async def test_the_self_check_runs_on_asking_and_shows_on_the_health_sensor(hass
 
     notes = _async_get_or_create_notifications(hass)
     assert any(n["title"] == "Flowprint needs a look" for n in notes.values())
+
+
+async def test_tuning_keeps_a_proposal_and_puts_back_last_nights_after_a_new_problem(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.29: flowprint.tune proposes, tries on a copy, keeps; a new problem the night after puts it back."""
+    from custom_components.flowprint.engine.checks import Finding
+    from custom_components.flowprint.engine.hints import FILL
+
+    entry = await setup(hass, hass_storage, book_with(kept=True), options={
+        "rooms": [], "appliances": [{"entity_id": "sensor.dw_power", "name": "Dishwasher", "on_above": 30.0,
+                                     "within_s": 600.0}], "history_days": 0})
+    fp = entry.runtime_data
+    now = dt_util.utcnow().timestamp()
+    rng = random.Random(9)
+    for i in range(14):
+        start = now - 86400 + i * 1800
+        secs, flow = 70 * rng.uniform(0.85, 1.15), 0.6 * GPM * rng.uniform(0.94, 1.06)
+        rec = fp.book.add(Use(start=start, end=start + secs, flow=flow, peak=flow, volume=flow * secs / 60),
+                          {"sensor.dw_power": "on", FILL: "sensor.dw_power"})
+        if i == 0:
+            fp.book.taught(rec.id, name="Dishwasher", kind="appliance")
+    out = await hass.services.async_call(DOMAIN, "tune", {}, blocking=True, return_response=True)
+    assert [t["kept"] for t in out["tried"]] == [True] and "sensor.dw_power" in out["tuned"]
+    assert fp.hints.fill_profiles["sensor.dw_power"][0][1] < 3.785  # (its own: narrower than 1 gal/min)
+    assert "sensor.dw_power" in hass.states.get("sensor.flowprint_health").attributes["tuned"]
+    fp.health["new_problems"] = 1
+    fp.retune([Finding("meter", "problem", "the washer lost its water")])
+    assert fp.tuning["fills"] == {} and fp.hints.fill_profiles == {}
+    assert fp.tuning["log"][-1]["what"] == "put back"

@@ -562,6 +562,10 @@
     "self_check": {
       "name": "Self-check",
       "description": "Run Flowprint's nightly self-check now: what must stay true however it learns (an appliance holds what its own meter counted, no faucet runs faster than a faucet can, no toilet-shaped water in a room with no toilet, ...). Returns each finding."
+    },
+    "tune": {
+      "name": "Tune",
+      "description": "Run Flowprint's nightly tuning now: it proposes its own numbers again from your uses (an appliance's fill shape), tries each on a copy, and keeps it only if no check is worse. Returns what it tried."
     }
   }
 }

@@ -371,6 +371,15 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   own count); with today's code it passes, one thing to watch (a bedroom bathroom's sink holds 8 flush-shaped uses).
   Each meter's days are counted (`meter_days`, stored) as it reads, and again from its history on a reread.
 
+- **0.2.29.** **Flowprint tunes its own numbers, within its checks** (`engine/tune.py`). Each night after the
+  self-check it proposes its hand-set numbers again from the house's own uses, inside limits it never leaves; tries
+  each on a copy of the book (regrouped); keeps it only if no check is worse there; and puts last night's change back
+  if a new problem follows (within 30 hours). First: each appliance's own fill shape (`Hints.fill_profiles`), from
+  its fills, the 5th-95th percentile a fifth wider, once it has 10. On the house: the dishwasher 0.35-1.00 gal/min,
+  30-150 s -> 0.43-1.04 gal/min, 46-131 s (4 of its 34 fills no longer one), every check holding. Never tuned: a
+  person's settings, and what the checks hold. The Health sensor shows what it tuned and its last tries;
+  `flowprint.tune` runs it now; `tools/check_book.py` prints what a house's tuning would do.
+
 ## Testing
 
 - `tools/check_book.py local/<house>`: the self-check on a house's own book, regrouped with today's code.

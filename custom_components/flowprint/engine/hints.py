@@ -330,6 +330,9 @@ class Hints:
     spots: list[SpotHint] = field(default_factory=list)
     people: list[str] = field(default_factory=list)  # person.* entity ids
     timezone: str | None = None  # the house's, for WHEN and DAY (None: no habits said)
+    # (0.2.29) each appliance's own fill shape, tuned from its fills (engine.tune): {entity id: ((L/min lo, hi),
+    # (s lo, hi))}; FILL_LPM and FILL_S where none is
+    fill_profiles: dict[str, tuple[tuple[float, float], tuple[float, float]]] = field(default_factory=dict)
 
     @property
     def entity_ids(self) -> list[str]:
@@ -368,10 +371,17 @@ class Hints:
         """The appliances this use is a fill of (FILL): it runs like a fill, as its power dips in a run or as a run
         starts."""
         secs = end - start
-        if not (FILL_S[0] <= secs <= FILL_S[1]) or not (FILL_LPM[0] <= volume_l / secs * 60 <= FILL_LPM[1]):
+        if secs <= 0:
             return {}
-        out = [h.entity_id for h in self.appliances if h.on_above is not None and (line := timelines.get(h.entity_id))
-               and (_in_dip(line, h.on_above, start) or _run_starts(line, h.on_above, start))]
+        lpm = volume_l / secs * 60
+        out = []
+        for h in self.appliances:
+            if h.on_above is None or not (line := timelines.get(h.entity_id)):
+                continue
+            flows, lengths = self.fill_profiles.get(h.entity_id, (FILL_LPM, FILL_S))
+            if flows[0] <= lpm <= flows[1] and lengths[0] <= secs <= lengths[1] and (
+                    _in_dip(line, h.on_above, start) or _run_starts(line, h.on_above, start)):
+                out.append(h.entity_id)
         return {FILL: ",".join(out)} if out else {}
 
     def hot_water(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:

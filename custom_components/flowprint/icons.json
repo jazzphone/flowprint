@@ -99,6 +99,9 @@
     },
     "self_check": {
       "service": "mdi:stethoscope"
+    },
+    "tune": {
+      "service": "mdi:tune-variant"
     }
   }
 }
