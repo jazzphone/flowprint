@@ -100,7 +100,8 @@ Setup is a few short screens. Only the first one is required.
    a fixture, with the watts already filled in.
 5. **Spots** (optional, Configure → Spots). A spot is a place in a room where one fixture is, like the kitchen sink,
    with the sensors that say someone is there: a camera's zone, or a presence radar's moving and still distance
-   ("someone is there within" so many inches; a reading of 0 is no one). A radar's distance counts only while its own
+   ("someone is there from" and "up to" so many inches; a reading of 0 is no one). One radar can say two spots by
+   their ranges: the sink 40-100 in from it, the fridge 120-160. A radar's distance counts only while its own
    target sensor (on the same device, "moving target" for "moving distance") says someone is there: a radar keeps its
    last distance after they've gone. Water that runs while someone is at the
    spot counts toward its fixture. When a radar saw no one within its distance for the whole use, the water isn't the

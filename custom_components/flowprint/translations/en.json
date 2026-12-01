@@ -205,17 +205,19 @@
       },
       "spots": {
         "title": "Spots",
-        "description": "A spot is a place in a room where one fixture is, like the kitchen sink, with the sensors that say someone is there: a camera's zone, or a presence radar's distance. Water that runs while someone is at the spot counts toward its fixture. When a radar saw no one within its distance for the whole use, the water isn't that fixture's if it fits another (the fridge's dispenser beside the sink).\n\nYour spots:\n{spots}\n\nName a spot to add it or change it. Clear its sensors to remove it.",
+        "description": "A spot is a place in a room where one fixture is, like the kitchen sink, with the sensors that say someone is there: a camera's zone, or a presence radar's distance. Water that runs while someone is at the spot counts toward its fixture. When a radar saw no one in its range for the whole use, the water isn't that fixture's if it fits another (the fridge's dispenser beside the sink).\n\nYour spots:\n{spots}\n\nName a spot to add it or change it. Clear its sensors to remove it.",
         "data": {
           "spot": "Spot",
           "fixture": "Its fixture",
           "sensors": "Sensors that say someone is there",
-          "within": "Someone is there within"
+          "within": "Someone is there up to",
+          "beyond": "Someone is there from"
         },
         "data_description": {
           "spot": "Kitchen Sink",
           "sensors": "A camera's zone or any on/off sensor; a distance sensor (a presence radar's moving or still distance) counts when it reads the distance below or nearer.",
-          "within": "For distance sensors, in their own unit (inches or centimeters): how near the sensor someone stands at this spot. A reading of 0 is no one."
+          "within": "For distance sensors, the farthest reading that's this spot, in their own unit (inches or centimeters). A reading of 0 is no one. Leave a little room: a radar's reading jumps in steps.",
+          "beyond": "For distance sensors, the nearest reading that's this spot (optional): a spot farther from the sensor than another, like the fridge past the sink. In the sensors' own unit."
         }
       },
       "verify": {
@@ -236,7 +238,8 @@
     "error": {
       "name_taken": "Another fixture already has that name.",
       "cant_do": "That can't be done with this fixture any more; skip it.",
-      "name_needed": "Give it a name."
+      "name_needed": "Give it a name.",
+      "beyond_past_within": "\"From\" has to be nearer than \"up to\"."
     },
     "abort": {
       "nothing_to_review": "Nothing to review right now. Flowprint needs a few days of water use to find fixtures; check back later.{not_found}",

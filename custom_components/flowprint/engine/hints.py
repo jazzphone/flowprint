@@ -125,17 +125,18 @@ class SpotHint:
     entity_id: str
     spot: str
     within: float | None = None  # a distance sensor: someone is there when it reads this or nearer (0: no one seen)
+    beyond: float | None = None  # (0.2.22) ...and this or farther: a spot farther from the sensor than another
     # (0.2.21) a distance's own target sensor (a radar's "moving target" for its moving distance): the distance counts
     # only while it's on. A radar keeps its last distance after its target has gone: on one house it read 89 in, the
     # sink, with its moving target clear.
     gate: str | None = None
 
 
-def _there(state: str | None, within: float | None) -> bool:
+def _there(state: str | None, within: float | None, beyond: float | None = None) -> bool:
     if within is None:
         return is_on(state)
     v = _num(state)
-    return v is not None and 0 < v <= within
+    return v is not None and 0 < v <= within and (beyond is None or v >= beyond)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,7 +380,7 @@ class Hints:
             # (what it said at the start of the window and at each change in it, of the reading and of its gate)
             times = [a, *(t for ln in (line, gate) if ln is not None for t in ln.times if a < t <= end)]
             said = [(line.state_at(t), gate.state_at(t) if gate is not None else "on") for t in sorted(times)]
-            if any(is_on(g) and _there(st, h.within) for st, g in said):
+            if any(is_on(g) and _there(st, h.within, h.beyond) for st, g in said):
                 there.add(h.spot)
             elif h.within is not None and all(
                     g not in ("unknown", "unavailable") and (not is_on(g) or _num(st) is not None) for st, g in said):
@@ -454,7 +455,8 @@ class Hints:
             if self.water_heater else None,
             "humidity": [{"entity_id": h.entity_id, "room": h.room} for h in self.humidity],
             "meters": [{"entity_id": h.entity_id, "name": h.name, "to_liters": h.to_liters} for h in self.meters],
-            "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within, "gate": h.gate} for h in self.spots],
+            "spots": [{"entity_id": h.entity_id, "spot": h.spot, "within": h.within, "beyond": h.beyond, "gate": h.gate}
+                      for h in self.spots],
             "people": list(self.people),
             "habits": self.timezone is not None,
             "appliances": [

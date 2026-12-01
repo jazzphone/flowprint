@@ -881,7 +881,7 @@ async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: Ho
                                                   "sensors": ["binary_sensor.sink_camera", "sensor.radar_moving_distance"]})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options["spots"] == [{"spot": "Kitchen Sink", "fixture": "f1", "within": 30.0,
+    assert entry.options["spots"] == [{"spot": "Kitchen Sink", "fixture": "f1", "beyond": None, "within": 30.0,
                                        "sensors": ["binary_sensor.sink_camera", "sensor.radar_moving_distance"]}]
     fp = entry.runtime_data
     assert [(h.entity_id, h.within) for h in fp.hints.spots] == [("binary_sensor.sink_camera", None),
@@ -890,6 +890,21 @@ async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: Ho
     r = await flows.async_init(entry.entry_id)
     r = await flows.async_configure(r["flow_id"], {"next_step_id": "spots"})
     assert "**Kitchen Sink**: Hall Toilet, 2 sensors, within 30" in r["description_placeholders"]["spots"]
+    r = await flows.async_configure(r["flow_id"], {"spot": "Fridge", "fixture": "f1", "beyond": 130, "within": 120,
+                                                  "sensors": ["sensor.radar_moving_distance"]})
+    assert r["errors"] == {"beyond": "beyond_past_within"}
+    r = await flows.async_configure(r["flow_id"], {"spot": "Fridge", "fixture": "f1", "beyond": 120, "within": 160,
+                                                  "sensors": ["sensor.radar_moving_distance"]})
+    await hass.async_block_till_done()
+    assert [(h.spot, h.beyond, h.within) for h in entry.runtime_data.hints.spots if h.within] == [
+        ("Kitchen Sink", None, 30.0), ("Fridge", 120.0, 160.0)]
+    r = await flows.async_init(entry.entry_id)
+    r = await flows.async_configure(r["flow_id"], {"next_step_id": "spots"})
+    assert "**Fridge**: Hall Toilet, 1 sensor, 120 to 160" in r["description_placeholders"]["spots"]
+    r = await flows.async_configure(r["flow_id"], {"spot": "Fridge", "sensors": []})
+    await hass.async_block_till_done()
+    r = await flows.async_init(entry.entry_id)
+    r = await flows.async_configure(r["flow_id"], {"next_step_id": "spots"})
     r = await flows.async_configure(r["flow_id"], {"spot": "Kitchen Sink", "sensors": []})  # no sensors: removed
     await hass.async_block_till_done()
     assert entry.options["spots"] == [] and entry.runtime_data.hints.spots == []

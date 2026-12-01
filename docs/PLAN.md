@@ -318,6 +318,11 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   no one at the spot. Measured there: the sink 89 in from the radar, the fridge's dispenser 140-144 in; the spot is
   within 115 in.
 
+- **0.2.22.** A spot's distance is a range (`SpotHint.beyond`, "from" .. "up to"), so one radar can say two spots: the
+  house's kitchen radar reads the sink at 48-89 in and the fridge's dispenser at 140-144 in; its spots are Kitchen
+  Sink 40-100 and Fridge 120-160 (wider than measured: the radar's readings jump in 0.75 m steps). A reading in
+  neither range, with its target detected, is no one at either spot.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

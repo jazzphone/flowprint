@@ -805,3 +805,19 @@ def test_a_radars_distance_counts_only_while_its_own_target_is_detected():
     gate.add(T0 + 400, "unavailable")
     assert hints.spot_context(T0 + 450, T0 + 480, lines) == {}
     assert hints.spot_context(T0 + 450, T0 + 480, {"sensor.moving_distance": dist}) == {}  # (its gate not reporting)
+
+
+def test_two_spots_on_one_radar_by_their_ranges_the_sink_near_and_the_fridge_past_it():
+    from flowprint_engine.hints import SPOTS, SPOTS_EMPTY, SpotHint
+
+    hints = Hints(spots=[SpotHint("sensor.d", "Kitchen Sink", within=100.0, beyond=40.0, gate="binary_sensor.t"),
+                         SpotHint("sensor.d", "Fridge", within=160.0, beyond=120.0, gate="binary_sensor.t")])
+    d, t = Timeline(), Timeline()
+    t.add(T0, "on")
+    lines = {"sensor.d": d, "binary_sensor.t": t}
+    for at, reading, want in ((0, "89", {SPOTS: "Kitchen Sink", SPOTS_EMPTY: "Fridge"}),
+                              (1000, "142", {SPOTS: "Fridge", SPOTS_EMPTY: "Kitchen Sink"}),
+                              (2000, "110", {SPOTS_EMPTY: "Fridge,Kitchen Sink"}),  # (between them: neither)
+                              (3000, "30", {SPOTS_EMPTY: "Fridge,Kitchen Sink"})):  # (nearer than the sink: neither)
+        d.add(T0 + at, reading)
+        assert hints.spot_context(T0 + at + 100, T0 + at + 130, lines) == want, reading

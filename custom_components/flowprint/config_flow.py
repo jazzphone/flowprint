@@ -565,9 +565,14 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
                                             errors={"spot": "name_needed"}, description_placeholders=self._spots_words(spots))
             sensors = list(user_input.get("sensors") or [])
             spots = [sp for sp in spots if sp["spot"].casefold() != name.casefold()]
+            within, beyond = user_input.get("within"), user_input.get("beyond")
+            if within and beyond and float(beyond) >= float(within):
+                return self.async_show_form(step_id="spots", data_schema=self._spots_schema(spots, kept, user_input),
+                                            errors={"beyond": "beyond_past_within"},
+                                            description_placeholders=self._spots_words(spots))
             if sensors:
-                within = user_input.get("within")
                 spots.append({"spot": name, "fixture": user_input.get("fixture") or None,
+                              "beyond": float(beyond) if beyond else None,
                               "within": float(within) if within else None, "sensors": sensors})
             self._opts[CONF_SPOTS] = spots
             return self._finish()
@@ -583,6 +588,9 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
                 selector.SelectSelector(selector.SelectSelectorConfig(options=fixtures, mode=selector.SelectSelectorMode.DROPDOWN)),
             vol.Optional("sensors", description={"suggested_value": said.get("sensors", first.get("sensors"))}):
                 selector.EntitySelector(selector.EntitySelectorConfig(filter=SPOT_FILTER, multiple=True)),
+            vol.Optional("beyond", description={"suggested_value": said.get("beyond", first.get("beyond"))}):
+                selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=1000, step="any",
+                                                                      mode=selector.NumberSelectorMode.BOX)),
             vol.Optional("within", description={"suggested_value": said.get("within", first.get("within"))}):
                 selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=1000, step="any",
                                                                       mode=selector.NumberSelectorMode.BOX)),
@@ -592,7 +600,8 @@ class FlowprintOptionsFlow(_Steps, OptionsFlow):
         book = self._fp().book
         lines = [f"- **{sp['spot']}**: {book.fixtures[sp['fixture']].name if sp.get('fixture') in book.fixtures else 'no fixture'}"
                  f", {len(sp.get('sensors', []))} sensor{'s' if len(sp.get('sensors', [])) != 1 else ''}"
-                 + (f", within {sp['within']:g}" if sp.get("within") else "") for sp in spots]
+                 + (f", {sp['beyond']:g} to {sp['within']:g}" if sp.get("within") and sp.get("beyond")
+                    else f", within {sp['within']:g}" if sp.get("within") else "") for sp in spots]
         return {"spots": "\n".join(lines) if lines else "None yet."}
 
     # --- teaching ---

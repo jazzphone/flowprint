@@ -175,6 +175,7 @@ def build_hints(hass: HomeAssistant, options: dict[str, Any]) -> Hints:
         unit = (st.attributes.get("unit_of_measurement") if st else None) or hass.config.units.temperature_unit
         heater = WaterHeaterHint(eid, fahrenheit=unit == UnitOfTemperature.FAHRENHEIT)
     spots = [SpotHint(eid, sp["spot"], sp.get("within") if eid.startswith("sensor.") else None,
+                      sp.get("beyond") if eid.startswith("sensor.") else None,
                       distance_gate(hass, eid) if eid.startswith("sensor.") else None)
              for sp in options.get(CONF_SPOTS, []) for eid in sp.get("sensors", [])
              if not eid.startswith("sensor.") or sp.get("within")]  # (a distance sensor needs its "within")
