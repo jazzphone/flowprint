@@ -849,3 +849,63 @@ def test_a_running_dishwasher_takes_the_fills_shaped_like_its_own_and_an_idle_on
     fill = book.add(uses(1, 0.07, 225, 92, at=2 * 10**6)[0], {**ctx("Kitchen"), dw: "on"})
     idle = book.add(uses(1, 0.07, 225, 93, at=2 * 10**6 + 3600)[0], {**ctx("Kitchen"), dw: "off"})
     assert fill.fixture == other.id and idle.fixture == faucet.id
+
+
+# --- 0.2.26: an appliance's fills, by its power's dips -------------------------------------------------------------------
+
+
+def dishwasher_power():
+    """The house's dishwasher on 2026-11-28 (W): a run, its pump pausing, the dips its fills come in, its heat."""
+    line = Timeline()
+    for at, w in ((0, 7), (73, 51), (208, 0), (223, 50), (312, 0), (344, 50), (525, 0), (541, 50), (688, 18),
+                  (841, 964), (1304, 51), (1453, 965), (2520, 56), (2773, 949), (2893, 57), (3104, 20), (3269, 964),
+                  (3884, 56), (4245, 21)):
+        line.add(T0 + at, str(w))
+    return line
+
+
+def test_a_fill_is_a_use_shaped_like_one_in_a_dip_of_the_power_or_as_a_run_starts():
+    from flowprint_engine.hints import FILL, ApplianceHint
+
+    hints = Hints(appliances=[ApplianceHint("sensor.dw", "Dishwasher", 30.0, 600.0)])
+    lines = {"sensor.dw": dishwasher_power()}
+    fill = 0.6 * GPM
+
+    def said(at, secs, gpm=0.6):
+        return hints.fills(T0 + at, T0 + at + secs, gpm * GPM * secs / 60, lines)
+
+    assert said(732, 72) == {FILL: "sensor.dw"}  # 6:06, in the 2.5-minute dip before the first heat
+    assert said(3172, 80) == {FILL: "sensor.dw"}  # the dip before the last heat
+    assert said(60, 40) == {FILL: "sensor.dw"}  # as the run starts
+    assert said(320, 25) == {}  # (too short)
+    assert said(330, 60) == {}  # in a pump's 32 s pause: no fill
+    assert said(1000, 60) == {}  # while it heats
+    assert said(732, 72, gpm=2.5) == {}  # (a flush's flow: no fill)
+    assert said(5000, 60) == {}  # done
+    assert fill > 0
+
+
+def test_a_fill_goes_to_its_appliance_and_a_sink_beside_it_doesnt():
+    from flowprint_engine.hints import FILL
+
+    book = Book()
+    dw = "sensor.dw"
+    for u in uses(80, 0.6, 60, 95):
+        book.add(u, {**ctx("Kitchen"), dw: "off"})
+    for u in uses(6, 0.07, 230, 96, at=10**6):
+        book.add(u, {**ctx("Kitchen"), dw: "on"})
+    book.regroup()
+    faucet = by_kind(book, "faucet")
+    book.rename(faucet.id, "Kitchen Faucet")
+    trickle = next(f for f in book.fixtures.values() if f.id != faucet.id)
+    book.rename(trickle.id, "Dishwasher")
+    book.set_kind(trickle.id, "appliance")
+    book.appliances = {dw: "Dishwasher"}
+    fill = book.add(uses(1, 0.6, 70, 97, at=2 * 10**6)[0], {**ctx("Kitchen"), dw: "on"})
+    assert fill.fixture == faucet.id  # (its power not known yet: as a sink)
+    fill.context[FILL] = dw
+    assert book.settle_fill(fill) and fill.fixture == trickle.id and len(trickle.parts) == 2
+    sink = book.add(uses(1, 0.6, 70, 98, at=2 * 10**6 + 900)[0], {**ctx("Kitchen"), dw: "on"})
+    assert sink.fixture == faucet.id  # (the dishwasher running, no dip: the sink)
+    book.regroup()
+    assert fill.fixture == trickle.id and sink.fixture == faucet.id

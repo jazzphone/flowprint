@@ -339,6 +339,17 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   uses over its 9. Replayed: the dishwasher 6 -> 13 uses. (The meter shows little of a dishwasher's water: 0.1-0.3 gal
   a fill, a few fills a run.)
 
+- **0.2.26.** **An appliance's fills, by its power's dips** (`Hints.fills`, a later hint `fill`): a machine fills
+  with its heater and pump off, so its power dips. A use that runs like a fill (0.35-1.0 gal/min, 30-150 s) as the
+  power dips for 90 s-10 min inside a run, or as a run starts (on after 10 minutes off, on for half the next 8), is
+  that appliance's fill (`Book._fill_fixture`, `settle_fill`), ahead of another appliance's meter claim. And an
+  appliance whose fills its power shows gets a use at sink flow only that way: the rest of a run's water is someone
+  else's (only a trickle under 0.35 gal/min joins it by running). Why: the house's dishwasher fills at 0.55-0.83
+  gal/min for 55-94 s, like a sink, in every one of its 13 dips of 2-3 minutes (five runs, 2026-11-25..30); the
+  "trickle" it had learned (0.07 gal/min for 4 minutes) was a split-off sliver, and its fills were the kitchen
+  faucet's (a few the washer's meter had claimed). Replayed: the dishwasher 0-0.5 -> 1.3-3.7 gal a day (one run each;
+  6.0 on a day of two). CONTEXT_VERSION 4 rereads once.
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's

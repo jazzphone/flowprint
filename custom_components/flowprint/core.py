@@ -91,13 +91,13 @@ from .engine import (
     WaterHeaterHint,
 )
 from .engine.fixtures import Part
-from .engine.hints import FAN_AFTER_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
+from .engine.hints import FAN_AFTER_S, FILL_WAIT_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
 
 _LOGGER = logging.getLogger(__name__)
 
 # How Flowprint reads hints into a use's context; a new one rereads the kept uses once (0.2.14: the tank busy after a big
 # draw, the sink just after a shower).
-CONTEXT_VERSION = 3
+CONTEXT_VERSION = 4
 
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
@@ -651,7 +651,8 @@ class Flowprint:
                 tc["seconds"] += rec.duration
             self.last_use = rec
             if self.hints.later:
-                wait = max(HOT_LAG_S if self.hints.water_heater else 0, HUMID_S if self.hints.humidity else 0)
+                wait = max(HOT_LAG_S if self.hints.water_heater else 0, HUMID_S if self.hints.humidity else 0,
+                           FILL_WAIT_S if any(h.on_above is not None for h in self.hints.appliances) else 0)
                 self._hot_pending[rec.id] = async_call_later(self.hass, wait + 5, self._hot_later(rec))
             began += self.leaks.use(rec, away=self._away())
             fx = self.book.fixtures.get(rec.fixture) if rec.fixture else None
@@ -681,6 +682,8 @@ class Flowprint:
             self._hot_pending.pop(rec.id, None)
             rec.context.update(self.hints.later_context(rec.start, rec.end, rec.volume, self.timelines,
                                                         tank_busy=self.book.tank_busy(rec.start)))
+            if self.book.settle_fill(rec):  # (an appliance's fill, known now: its)
+                self.changed()
             self.save()
 
         return done

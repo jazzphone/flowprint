@@ -17,6 +17,8 @@ from .hints import (
     AFTER,
     DAY,
     FANS,
+    FILL,
+    FILL_LPM,
     HOT_RATE,
     HUMID,
     OWN_KEYS,
@@ -776,6 +778,9 @@ class Book:
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
         """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
         look-alikes, the one its hints match."""
+        if (fid := self._fill_fixture(rec)) and any(f.id == fid for f in fixtures):
+            self._fit_fill(fid, rec)
+            return fid
         for key in self.meters:
             if rec.context.get(key) == "on" and (fid := self._meter_fix(key)) and any(f.id == fid for f in fixtures):
                 return fid
@@ -793,7 +798,8 @@ class Book:
         """A use a meter never claims: one a person put somewhere, or of a kept toilet, shower or bath (shapes no
         machine's fill takes)."""
         fx = self.fixtures.get(rec.fixture) if rec.fixture else None
-        return rec.pinned or (fx is not None and fx.confirmed and fx.kind in BATHROOM_KINDS)
+        return rec.pinned or (fx is not None and fx.confirmed and fx.kind in BATHROOM_KINDS) or \
+            self._fill_fixture(rec) is not None  # (another appliance's fill, by its power: 0.2.26)
 
     def claimed(self, key: str, ids: set[str]) -> list[Record]:
         """A meter claimed these uses (`meter_claims`): each says so, and goes to the meter's appliance unless a person
@@ -804,7 +810,7 @@ class Book:
                 r.context[key] = "on"
         fid = self.meter_fixture(key)
         for r in self.records:
-            if r.id in ids and fid and not r.pinned and r.fixture != fid:
+            if r.id in ids and fid and not r.pinned and r.fixture != fid and self._fill_fixture(r) is None:
                 r.fixture = fid
                 moved.append(r)
         return moved
@@ -880,6 +886,43 @@ class Book:
         gone = {fid for key in self.meters if rec.context.get(key) != "on" and (fid := self._meter_fix(key))}
         return [(f, d) for f, d in near if f.id not in gone] if gone else near
 
+    def _fill_fixture(self, rec: Record) -> str | None:
+        """(0.2.26) The kept appliance this use is a fill of (FILL: its power dipped, or a run started, as it ran like a
+        fill), unless that appliance has its own meter (the meter says which uses are its)."""
+        if not rec.context.get(FILL) or rec.pinned:
+            return None
+        metered = {self._meter_fix(k) for k in self.meters}
+        names = {f.name.casefold(): f.id for f in self.fixtures.values()
+                 if f.confirmed and not f.ignored and f.kind == "appliance" and f.id not in metered}
+        for key in _rooms(rec, FILL):
+            if (name := self.appliances.get(key)) and (fid := names.get(name.casefold())):
+                return fid
+        return None
+
+    def _fill_active(self) -> set[str]:
+        """The appliances some of whose uses are fills its power showed (kept while the uses don't change)."""
+        stamp = (len(self.records), len(self.fixtures))
+        cache = getattr(self, "_fill_cache", None)
+        if cache is None or cache[0] != stamp:
+            cache = (stamp, {fid for r in self.records if r.context.get(FILL) and (fid := self._fill_fixture(r))})
+            self._fill_cache = cache
+        return cache[1]
+
+    def _fit_fill(self, fid: str, rec: Record) -> None:
+        """A fill the appliance's shape doesn't take yet becomes a part of it (the dishwasher had learned a trickle)."""
+        fx = self.fixtures[fid]
+        if fx.distance(rec.point) > JOIN:
+            fx.parts.append(Part(rec.point))
+
+    def settle_fill(self, rec: Record) -> bool:
+        """An appliance's fill, known once its power after the use is: the use is the appliance's. True if it moved."""
+        fid = self._fill_fixture(rec)
+        if fid is None or rec.fixture == fid:
+            return False
+        self._fit_fill(fid, rec)
+        rec.fixture = fid
+        return True
+
     def _appliance_kept(self, near: list, rec: Record) -> list:
         """(0.2.25) An appliance whose own hint (its power, its "running") was off isn't the one that used the water;
         one that was on, and the use fits, is: of the fixtures it fits, only the running appliances stay. (On one house
@@ -892,6 +935,14 @@ class Book:
         for key, name in self.appliances.items():
             if (fid := by_name.get(name.casefold())) is not None and key in rec.context:
                 (on if rec.context[key] == "on" else off).add(fid)
+        # (0.2.26) an appliance whose fills its power shows (some of its uses are FILL's): a use at a sink's flow or more
+        # is its only by its power's dip (_fill_fixture) -- a sink runs like a dishwasher's fill, and someone at it
+        # while the dishwasher runs is no fill of the dishwasher's; only a trickle beside a fill joins it by running
+        secs = rec.duration or 1.0
+        if rec.volume / secs * 60 >= FILL_LPM[0]:
+            filled = self._fill_fixture(rec)
+            off |= {fid for fid in self._fill_active() if fid != filled}
+            on &= {filled}
         kept = [(f, d) for f, d in near if f.id not in off - on] or near
         running = [(f, d) for f, d in kept if f.id in on]
         return running or kept
@@ -1049,7 +1100,7 @@ def _score(f: Fixture, d: float, context: dict[str, str], profiles, values) -> f
 
 
 # the context's keys that aren't a hint's value to count as is (rooms, spots and the rest each counted their own way)
-_NOT_VALUES = (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER, SPOTS, SPOTS_EMPTY)
+_NOT_VALUES = (ROOM, ROOMS, FANS, HOT_RATE, HUMID, AFTER, SPOTS, SPOTS_EMPTY, FILL)
 
 
 def _rooms_of(context: dict[str, str], key: str) -> set[str]:

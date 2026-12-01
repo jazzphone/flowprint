@@ -65,9 +65,26 @@ SPOT_BEFORE_S = 30.0
 WHEN = "when"
 DAY = "day"
 PEOPLE = "people"
+# AN APPLIANCE'S FILL (0.2.26): a machine fills with its heater and pump off, so its power dips. A use is an appliance's
+# fill (FILL: the appliance hints' entity ids) when it runs like one (FILL_LPM, FILL_S) and starts in a dip of its power
+# inside a run (off FILL_DIP_S, on before and after it), or as a run starts (it turns on within FILL_START_S of the use,
+# after FILL_IDLE_S off, and is on for at least FILL_RUN_SHARE of the FILL_RUN_S after). Measured on one house's
+# dishwasher (2026-11-25..30, five runs): all 13 dips of 2-3 minutes held a fill of 0.55-0.83 gal/min for 55-94 s, and
+# its dips of 12-44 s (the pump pausing) almost never any water. Known once the power after the use is: a later hint.
+FILL = "fill"
+FILL_LPM = (0.35 * 3.785411784, 1.0 * 3.785411784)
+FILL_S = (30.0, 150.0)
+FILL_DIP_S = (90.0, 600.0)
+FILL_EARLY_S = 30.0
+FILL_START_S = 120.0
+FILL_IDLE_S = 600.0
+FILL_RUN_S = 480.0
+FILL_RUN_SHARE = 0.5
+FILL_WAIT_S = 600.0
 PARTS_OF_DAY = ((0, "night"), (5, "early"), (8, "morning"), (12, "afternoon"), (17, "evening"), (21, "late"))
 # The context's own keys; every other key is an appliance's entity id.
-OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY, WHEN, DAY, PEOPLE})
+OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY, WHEN, DAY, PEOPLE,
+                      FILL})
 # A use this long or shorter (s) is credited to the room someone left just after it: its motion stopped within STOP_S
 # of the end. A shower's room is better told by its humidity and its fan.
 SHORT_S = 180.0
@@ -251,6 +268,34 @@ class Timeline:
                 return self.times[k]
         return None
 
+    def stretch(self, t: float, on_above: float | None) -> tuple[float | None, float | None, bool]:
+        """The stretch of one state, on or off, that t is in: when it began (None: before what's kept) and ended (None:
+        not yet), and whether it was on."""
+        i = bisect.bisect_right(self.times, t) - 1
+        if i < 0:
+            return None, (self.times[0] if self.times else None), False
+        on = is_on(self.states[i], on_above)
+        b = i
+        while b > 0 and is_on(self.states[b - 1], on_above) == on:
+            b -= 1
+        e = i + 1
+        while e < len(self.times) and is_on(self.states[e], on_above) == on:
+            e += 1
+        return (self.times[b] if b > 0 else None), (self.times[e] if e < len(self.times) else None), on
+
+    def on_share(self, a: float, b: float, on_above: float | None) -> float:
+        """The share of a..b it was on."""
+        if b <= a:
+            return 0.0
+        total, t, st = 0.0, a, self.state_at(a)
+        for k in range(bisect.bisect_right(self.times, a), bisect.bisect_right(self.times, b)):
+            if is_on(st, on_above):
+                total += self.times[k] - t
+            t, st = self.times[k], self.states[k]
+        if is_on(st, on_above):
+            total += b - t
+        return total / (b - a)
+
     def on_within(self, t: float, within: float, on_above: float | None = None) -> bool:
         """On at any time from t - within to t + within."""
         if is_on(self.state_at(t - within), on_above):
@@ -295,8 +340,8 @@ class Hints:
 
     @property
     def later(self) -> bool:
-        """Something about a use is known only a while after it: its hot water, its humidity."""
-        return self.water_heater is not None or bool(self.humidity)
+        """Something about a use is known only a while after it: its hot water, its humidity, an appliance's fill."""
+        return self.water_heater is not None or bool(self.humidity) or any(h.on_above is not None for h in self.appliances)
 
     def humid_rooms(self, start: float, timelines: dict[str, Timeline]) -> dict[str, str]:
         """The rooms whose humidity rose by HUMID_RISE within HUMID_S of the start (empty when none did)."""
@@ -313,11 +358,21 @@ class Hints:
 
     def later_context(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline],
                       tank_busy: bool = False) -> dict[str, str]:
-        """What is known only a while after a use: its hot water and the rooms whose humidity rose. With tank_busy (a
-        big draw just before it: the tank still recovering, its heater on), no hot water is said: the tank's reading
-        then says the draw before it, not this use."""
+        """What is known only a while after a use: its hot water, the rooms whose humidity rose, and the appliance it
+        filled. With tank_busy (a big draw just before it: the tank still recovering, its heater on), no hot water is
+        said: the tank's reading then says the draw before it, not this use."""
         hot = {} if tank_busy else self.hot_water(start, end, volume_l, timelines)
-        return {**hot, **self.humid_rooms(start, timelines)}
+        return {**hot, **self.humid_rooms(start, timelines), **self.fills(start, end, volume_l, timelines)}
+
+    def fills(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
+        """The appliances this use is a fill of (FILL): it runs like a fill, as its power dips in a run or as a run
+        starts."""
+        secs = end - start
+        if not (FILL_S[0] <= secs <= FILL_S[1]) or not (FILL_LPM[0] <= volume_l / secs * 60 <= FILL_LPM[1]):
+            return {}
+        out = [h.entity_id for h in self.appliances if h.on_above is not None and (line := timelines.get(h.entity_id))
+               and (_in_dip(line, h.on_above, start) or _run_starts(line, h.on_above, start))]
+        return {FILL: ",".join(out)} if out else {}
 
     def hot_water(self, start: float, end: float, volume_l: float, timelines: dict[str, Timeline]) -> dict[str, str]:
         """How hot a use was, from the tank's drop while it ran and a while after (empty when there's no telling)."""
@@ -478,6 +533,29 @@ class Hints:
             ],
             humidity=[HumidityHint(h["entity_id"], h["room"]) for h in data.get("humidity", [])],
         )
+
+
+def _in_dip(line: Timeline, on_above: float, t: float) -> bool:
+    """t is in a dip of the power (or just before it): off FILL_DIP_S, inside a run (on before it and after)."""
+    for at in (t, t + FILL_EARLY_S):
+        began, ended, on = line.stretch(at, on_above)
+        if not on and began is not None and ended is not None and FILL_DIP_S[0] <= ended - began <= FILL_DIP_S[1]:
+            return began - FILL_EARLY_S <= t <= ended
+    return False
+
+
+def _run_starts(line: Timeline, on_above: float, t: float) -> bool:
+    """A run starts within FILL_START_S of t: it turns on after FILL_IDLE_S off, and stays on most of FILL_RUN_S."""
+    for k, when in enumerate(line.times):
+        if when < t - FILL_START_S or when > t + FILL_START_S:
+            continue
+        if not is_on(line.states[k], on_above) or (k > 0 and is_on(line.states[k - 1], on_above)):
+            continue
+        began, _, on = line.stretch(when - 1, on_above)
+        if not on and (began is None or when - began >= FILL_IDLE_S) and \
+                line.on_share(when, when + FILL_RUN_S, on_above) >= FILL_RUN_SHARE:
+            return True
+    return False
 
 
 def _num(v: str | None) -> float | None:
