@@ -87,6 +87,11 @@ ADOPT_ROOM_SHARE = 0.5
 # washer-dryer's rinse fills, 2.5 gal/min for 2 minutes, had gone to the kitchen faucet: 25 of its 33 gallons one day).
 # Its meter is the kept appliance most of whose claimed uses it holds, once it holds this many.
 METER_MIN_USES = 3
+# (0.2.27) A faucet runs no faster than this: US law caps faucets at 2.2 gal/min (at 60 psi; bathroom ones are often
+# 1.5), and a tenth over for the meter. A use faster is a toilet's, a tub's, a machine's -- never a faucet's. On one
+# house, faucets had taken on the shape of flushes and fills (a bedroom bathroom's sink, with no toilet, had 24 uses at
+# a flush's 2.5-3 gal/min), and kept taking them.
+FAUCET_MAX_LPM = 2.2 * 1.1 * GPM
 # VERIFY (0.2.20): the uses to ask a person about first are those Flowprint is least sure of -- another kept fixture
 # scores within VERIFY_GAP of the one it chose (log-odds: about 7 to 1) -- least sure first, from the last VERIFY_DAYS.
 # Each answer pins the use where it belongs, and the fixtures' shapes and habits learn from it (active learning: the
@@ -339,6 +344,13 @@ class Book:
 
     def regroup(self) -> None:
         """Group the uses again: confirmed fixtures keep theirs, the rest crowd into candidates."""
+        self._memo: dict | None = {}  # (what every use's placing asks alike, worked out once: _meter_fix, _fill_active)
+        try:
+            self._regroup()
+        finally:
+            self._memo = None
+
+    def _regroup(self) -> None:
         kept = [f for f in self.fixtures.values() if f.confirmed or f.ignored]
         self._mark_after_flush(self.records)
         self._prune_parts(kept)
@@ -818,7 +830,8 @@ class Book:
     def _fits(self, rec: Record, fixtures, profiles, by_room: bool = True) -> list[str]:
         """Every fixture a use fits, likeliest first (by_room: the use's room settles look-alikes, `_room_kept`)."""
         p = rec.point
-        near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN], rec.context)
+        near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN
+                                and not (f.kind == "faucet" and _flow(rec) > FAUCET_MAX_LPM)], rec.context)
         if by_room:
             near = self._room_kept(self._appliance_kept(self._meter_kept(near, rec), rec), rec)
         if len(near) <= 1:
@@ -869,6 +882,8 @@ class Book:
         x = math.log(max(flow, 0.01)) / FLOW_UNIT
         near = []
         for f in kept:
+            if f.kind == "faucet" and flow > FAUCET_MAX_LPM:
+                continue
             d = min((abs(x - p.center[0]) / max(p.spread[0], MIN_SPREAD) for p in f.parts
                      if elapsed <= math.exp((p.center[1] + JOIN * max(p.spread[1], MIN_SPREAD)) * DURATION_UNIT)),
                     default=math.inf)
@@ -900,13 +915,14 @@ class Book:
         return None
 
     def _fill_active(self) -> set[str]:
-        """The appliances some of whose uses are fills its power showed (kept while the uses don't change)."""
-        stamp = (len(self.records), len(self.fixtures))
-        cache = getattr(self, "_fill_cache", None)
-        if cache is None or cache[0] != stamp:
-            cache = (stamp, {fid for r in self.records if r.context.get(FILL) and (fid := self._fill_fixture(r))})
-            self._fill_cache = cache
-        return cache[1]
+        """The appliances some of whose uses are fills its power showed (worked out once a regroup, as _meter_fix)."""
+        memo = getattr(self, "_memo", None)
+        if memo is not None and "fill" in memo:
+            return memo["fill"]
+        found = {fid for r in self.records if r.context.get(FILL) and (fid := self._fill_fixture(r))}
+        if memo is not None:
+            memo["fill"] = found
+        return found
 
     def _fit_fill(self, fid: str, rec: Record) -> None:
         """A fill the appliance's shape doesn't take yet becomes a part of it (the dishwasher had learned a trickle)."""
@@ -948,13 +964,13 @@ class Book:
         return running or kept
 
     def _meter_fix(self, key: str) -> str | None:
-        """meter_fixture, kept while the uses don't change (a regroup asks it for every use)."""
-        cache = getattr(self, "_meter_cache", None)
-        stamp = (len(self.records), sum(1 for f in self.fixtures.values() if f.confirmed))
-        if cache is None or cache[0] != stamp:
-            cache = (stamp, {k: self.meter_fixture(k) for k in self.meters})
-            self._meter_cache = cache
-        return cache[1].get(key)
+        """meter_fixture -- worked out once a regroup (which asks it for every use), else each time: what it says
+        changes with the uses' contexts (0.2.26 kept it across a reread's new contexts, and lost the washer's uses)."""
+        if (memo := getattr(self, "_memo", None)) is not None:
+            if ("meter", key) not in memo:
+                memo["meter", key] = self.meter_fixture(key)
+            return memo["meter", key]
+        return self.meter_fixture(key)
 
     def _room_kept(self, near: list, rec: Record) -> list:
         """(0.2.20) Of look-alikes -- kept fixtures of one kind, each named for its room, that a use fits alike -- the
@@ -1115,6 +1131,11 @@ def _context_rooms(context: dict[str, str]) -> set[str]:
     if not out and context.get(ROOM):
         out.add(context[ROOM])
     return out
+
+
+def _flow(rec: Record) -> float:
+    """How fast it ran (L/min): its volume over its length (a short use's own flow can read high on the meter's ramp)."""
+    return rec.volume / max(rec.duration, 1.0) * 60
 
 
 def _use_room(rec: Record) -> str | None:

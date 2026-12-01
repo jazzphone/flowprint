@@ -909,3 +909,38 @@ def test_a_fill_goes_to_its_appliance_and_a_sink_beside_it_doesnt():
     assert sink.fixture == faucet.id  # (the dishwasher running, no dip: the sink)
     book.regroup()
     assert fill.fixture == trickle.id and sink.fixture == faucet.id
+
+
+# --- 0.2.27 --------------------------------------------------------------------------------------------------------------
+
+
+def test_no_use_faster_than_a_faucet_can_run_is_a_faucets():
+    from flowprint_engine.fixtures import Part
+
+    book = kept_house()  # a kept Hall Bath Toilet (3.0 gal/min) and Kitchen Faucet (0.6)
+    faucet = by_kind(book, "faucet")
+    toilet = by_kind(book, "toilet")
+    faucet.parts.append(Part(toilet.parts[0].center, toilet.parts[0].spread))  # (a faucet that took a flush's shape)
+    flush = book.add(uses(1, 3.0, 32, 99, at=5 * 10**6)[0], ctx("Hall Bath"))
+    assert flush.fixture == toilet.id
+    assert faucet.id not in book.guess_live(3.0 * GPM, 10)
+
+
+def test_a_regroup_after_the_contexts_change_finds_the_meters_appliance_afresh():
+    """The house, 0.2.26: a reread gave every use new contexts and the meter's claims again; a cached "no meter
+    fixture" from before them left the washer with 28 of its 228 uses."""
+    book = Book()
+    key = "sensor.washer_water"
+    for u in uses(12, 2.3, 56, 100):
+        book.add(u, {})
+    book.regroup()
+    (laundry,) = book.fixtures.values()
+    book.rename(laundry.id, "Laundry")
+    book.set_kind(laundry.id, "appliance")
+    book.meters = {key}
+    book.regroup()  # (no claims yet: the meter has no fixture)
+    for r in book.records:
+        r.context = {}
+    book.claimed(key, {r.id for r in book.records})
+    book.regroup()
+    assert all(r.fixture == laundry.id for r in book.records)

@@ -350,6 +350,15 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   faucet's (a few the washer's meter had claimed). Replayed: the dishwasher 0-0.5 -> 1.3-3.7 gal a day (one run each;
   6.0 on a day of two). CONTEXT_VERSION 4 rereads once.
 
+- **0.2.27.** Two fixes after 0.2.26's reread on the house. **What every use's placing asks alike is worked out once a
+  regroup, never kept across one** (`Book._memo`): 0.2.23 cached the meter's appliance by the count of uses, so after
+  the reread's new contexts it stayed "none", and the dip rule then took the washer's sink-flow uses away: Laundry 228
+  -> 28, the kitchen faucet's day 8 -> 41 gal. **No use faster than a faucet can run is a faucet's**
+  (`FAUCET_MAX_LPM`, US law's 2.2 gal/min and a tenth): while the washer's uses were loose, the faucets took flush and
+  fill shapes and kept them (a bedroom bathroom's sink, with no toilet, had 24 uses at 2.5-3 gal/min). Replayed on the
+  house's book: Laundry 228, the toilets 136 / 32 / 30 again, 38 of 243 flush-shaped uses still a faucet's (1.8-2.4
+  gal/min, where a fast faucet and a slow toilet meet).
+
 ## Testing
 
 - The engine's tests use made-up traces built by `tests/traces.py`: a flush, a shower, a faucet, overlaps, the meter's
