@@ -72,6 +72,10 @@ PEOPLE = "people"
 # dishwasher (2026-11-25..30, five runs): all 13 dips of 2-3 minutes held a fill of 0.55-0.83 gal/min for 55-94 s, and
 # its dips of 12-44 s (the pump pausing) almost never any water. Known once the power after the use is: a later hint.
 FILL = "fill"
+# A use that was one of a leaking toilet's top-ups (0.2.31: engine.leaks marks them while its alert holds). It belongs
+# to no faucet: on one house (2026-12-01) a hundred of them went to the faucet they looked most like and taught it their
+# shape. Only a kept appliance, small use or other (an ice maker, a softener) may hold one.
+REFILL = "refill"
 FILL_LPM = (0.35 * 3.785411784, 1.0 * 3.785411784)
 FILL_S = (30.0, 150.0)
 FILL_DIP_S = (90.0, 600.0)
@@ -84,7 +88,7 @@ FILL_WAIT_S = 600.0
 PARTS_OF_DAY = ((0, "night"), (5, "early"), (8, "morning"), (12, "afternoon"), (17, "evening"), (21, "late"))
 # The context's own keys; every other key is an appliance's entity id.
 OWN_KEYS = frozenset({"room", "rooms", "fans", "after", "humid", "hot", "hot_rate", SPOTS, SPOTS_EMPTY, WHEN, DAY, PEOPLE,
-                      FILL})
+                      FILL, REFILL})
 # A use this long or shorter (s) is credited to the room someone left just after it: its motion stopped within STOP_S
 # of the end. A shower's room is better told by its humidity and its fan.
 SHORT_S = 180.0

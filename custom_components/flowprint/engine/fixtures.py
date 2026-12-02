@@ -23,6 +23,7 @@ from .hints import (
     HUMID,
     OWN_KEYS,
     PEOPLE,
+    REFILL,
     ROOM,
     ROOMS,
     SPOTS,
@@ -361,7 +362,7 @@ class Book:
             if r.pinned:
                 continue
             r.fixture = self._place(r, kept, profiles)
-            if r.fixture is None:
+            if r.fixture is None and not r.context.get(REFILL):  # (a leak's top-ups never make a fixture of their own)
                 pool.append(r)
         old = [f for f in self.fixtures.values() if not (f.confirmed or f.ignored)]
         for f in old:
@@ -790,6 +791,8 @@ class Book:
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
         """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
         look-alikes, the one its hints match."""
+        if rec.context.get(REFILL):  # (a leaking toilet's top-up: no fixture's, unless a person puts it somewhere)
+            return None
         if (fid := self._fill_fixture(rec)) and any(f.id == fid for f in fixtures):
             self._fit_fill(fid, rec)
             return fid
@@ -806,12 +809,29 @@ class Book:
                 and not f.ignored and f.kind == "appliance" and n >= METER_MIN_USES]
         return max(best)[1] if best else None
 
+    def refills(self, records: list[Record]) -> None:
+        """These uses were a leaking toilet's top-ups (engine.leaks): each says so, and leaves the fixture it went to (a
+        person's pin stays). (A top-up of a kept appliance, small use or other was never one: the alert excuses it.)"""
+        for r in records:
+            r.context[REFILL] = "on"
+            if not r.pinned:
+                r.fixture = None
+
     def not_claimable(self, rec: Record) -> bool:
-        """A use a meter never claims: one a person put somewhere, or of a kept toilet, shower or bath (shapes no
-        machine's fill takes)."""
+        """A use a meter never claims: one a person put somewhere; of a kept toilet; of a kept shower or bath when
+        someone was in its bathroom, or no room said where anyone was (0.2.31: on one house a washer's 5 gal fills ran
+        like a short shower, went to the Master's while the house's sensors had people upstairs, and its meter could
+        take none of them back); or another appliance's fill, by its power (0.2.26)."""
         fx = self.fixtures.get(rec.fixture) if rec.fixture else None
-        return rec.pinned or (fx is not None and fx.confirmed and fx.kind in BATHROOM_KINDS) or \
-            self._fill_fixture(rec) is not None  # (another appliance's fill, by its power: 0.2.26)
+        if rec.pinned or self._fill_fixture(rec) is not None:
+            return True
+        if fx is None or not fx.confirmed or fx.kind not in BATHROOM_KINDS:
+            return False
+        if fx.kind == "toilet":
+            return True
+        room = self.room_named(fx.name)
+        active = _active(rec)
+        return room is None or not active or room in active
 
     def claimed(self, key: str, ids: set[str]) -> list[Record]:
         """A meter claimed these uses (`meter_claims`): each says so, and goes to the meter's appliance unless a person

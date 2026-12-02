@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine_path  # noqa: F401
 from flowprint_engine import Book
 from flowprint_engine.checks import DAYS, self_check
-from flowprint_engine.hints import METER_UNITS
+from flowprint_engine.hints import METER_UNITS, Timeline, meter_claims
 
 
 def load(folder: Path) -> tuple[Book, dict, str]:
@@ -41,11 +41,19 @@ def load(folder: Path) -> tuple[Book, dict, str]:
     book.spot_fixtures = {sp["spot"]: sp["fixture"] for sp in opts.get("spots", []) if sp.get("fixture")}
     book.appliances = {a["entity_id"]: a.get("name") or a["entity_id"] for a in opts.get("appliances", [])}
     days = dict(store.get("meter_days") or {})
-    if (folder / "meter.json").exists():  # (the meters' own history, when kept: their days, counted again)
+    if (folder / "meter.json").exists():  # (the meters' own history, when kept: their days counted, their uses claimed
+        # again, as Flowprint rereads them)
         units = {m["entity_id"]: m.get("to_liters", 1.0) for m in (store.get("hints") or {}).get("meters", [])}
         for line in json.loads((folder / "meter.json").read_text()):
             eid = line[0]["entity_id"]
             k = units.get(eid, METER_UNITS["gal"])
+            timeline = Timeline()
+            for s in line:
+                timeline.add(dt.datetime.fromisoformat(s["last_changed"]).timestamp(), s["state"])
+            for r in book.records:
+                if r.context.get(eid) == "on":
+                    del r.context[eid]
+            book.claimed(eid, meter_claims(book.records, timeline, k, book.not_claimable))
             counted: dict[str, float] = {}
             prev = None
             for s in line:

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
 from .fixtures import BATHROOM_KINDS, FAUCET_MAX_LPM, Book, Record, _flow
+from .hints import REFILL
 from .units import GPM
 
 METER_AGREE = (0.7, 1.3)  # an appliance's day over what its meter counted
@@ -135,7 +136,7 @@ def self_check(book: Book, now: float, *, meter_days: dict[str, dict[str, float]
     # unsorted: little water in no kept fixture
     recent = [r for r in book.records if r.start >= since]
     total = sum(r.volume for r in recent)
-    loose = sum(r.volume for r in recent if r.fixture not in kept)
+    loose = sum(r.volume for r in recent if r.fixture not in kept and not r.context.get(REFILL))  # (a leak's: sorted)
     if total > 0 and loose / total > UNSORTED_SHARE:
         out.append(Finding("unsorted", "watch", f"{loose / total:.0%} of the last {DAYS} days' water is in no kept "
                            "fixture", numbers={"share": round(loose / total, 3)}))

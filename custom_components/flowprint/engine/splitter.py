@@ -37,6 +37,11 @@ RAMP_JOIN_S = 16
 MATCH = 0.35
 # A rise smaller than this (L/min) while a use runs is that use turned up, not another starting.
 TURN_UP = 1.2
+# A fall that matched an open use but leaves water flowing for HOLD_S (s) or more, with no other use open to hold it,
+# turned that use down rather than off when the flow left is this much of the use's own or more (a shower from 4.0
+# gal/min to 1.4: 35%).
+KEEP_SHARE = 0.25
+HOLD_S = 20
 
 
 @dataclass(slots=True)
@@ -283,7 +288,9 @@ def _pair(changes: list[tuple[int, float]], x: list[float], y: list[float], t0: 
     n = len(x)
     open_: list[_Open] = []
     done: list[_Open] = []
+    flowing = 0.0  # the level after each change: the changes so far, added up
     for at, d in changes:
+        flowing += d
         if d > 0:
             if at >= n:
                 continue
@@ -326,6 +333,21 @@ def _pair(changes: list[tuple[int, float]], x: list[float], y: list[float], t0: 
                 top.end = at
                 done.append(top)
                 fall -= top.level
+        # Water still flows that no open use accounts for: the use this fall closed was turned down, not off (a shower
+        # started hard and turned down by about its own flow; house, 2026-12-01: 4.0 gal/min to 1.4). Closing it left
+        # nine minutes of water with no use to hold it.
+        # (Not a smaller flow left: the meter's slow fade after a close, or a trickle it goes on reading after a sink
+        # closes, 0.1 of its 0.65 gal/min.)
+        rest = flowing - sum(u.level for u in open_)
+        held = next((a for a, _ in changes if a > at), n) - at
+        if (at < n and done and done[-1].end == at and held >= HOLD_S
+                and rest >= max(MIN_STEP, KEEP_SHARE * done[-1].level)):
+            top = done.pop()
+            top.end = None
+            top.level = rest
+            top.levels.append((at, rest))
+            top.adjusted = True
+            open_.append(top)
     for u in open_:
         u.end = n
         done.append(u)

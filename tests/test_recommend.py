@@ -944,3 +944,31 @@ def test_a_regroup_after_the_contexts_change_finds_the_meters_appliance_afresh()
     book.claimed(key, {r.id for r in book.records})
     book.regroup()
     assert all(r.fixture == laundry.id for r in book.records)
+
+
+def test_a_meter_may_claim_a_kept_showers_use_when_its_bathroom_was_empty_but_never_a_toilets():
+    """The house, 2026-12-01: two of the washer's 5.4 gal fills ran like a short shower and went to the Master's while
+    the house's sensors had people upstairs; the washer's meter counted them and could take neither back."""
+    book = Book()
+    for u in uses(12, 2.3, 480, 70):
+        book.add(u, ctx("Master Bath"))
+    for u in uses(12, 3.0, 32, 71, at=10**6):
+        book.add(u, ctx("Master Bath"))
+    book.regroup()
+    from flowprint_engine.fixtures import flow_and_duration
+
+    shower = max(book.fixtures.values(), key=lambda f: flow_and_duration(f.parts[0].center)[1])
+    toilet = next(f for f in book.fixtures.values() if f.id != shower.id)
+    book.rename(shower.id, "Master Bath Shower")
+    book.set_kind(shower.id, "shower")
+    book.rename(toilet.id, "Master Bath Toilet")
+    book.set_kind(toilet.id, "toilet")
+    fill = book.add(uses(1, 2.4, 130, 72, at=2 * 10**6)[0], {"rooms": "Upstairs Bath"})
+    fill.fixture = shower.id
+    assert not book.not_claimable(fill)  # (someone upstairs, no one in the Master)
+    for said in ({"rooms": "Master Bath"}, {"humid": "Master Bath"}, {}):  # (in it, its air, or no room said)
+        fill.context = dict(said)
+        assert book.not_claimable(fill), said
+    flush = book.uses_of(toilet.id)[0]
+    flush.context = {"rooms": "Upstairs Bath"}
+    assert book.not_claimable(flush)

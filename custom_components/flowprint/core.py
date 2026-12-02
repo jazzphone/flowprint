@@ -93,14 +93,24 @@ from .engine import (
 from .engine.checks import DAYS as CHECK_DAYS
 from .engine.checks import Finding, self_check
 from .engine.fixtures import Part
-from .engine.hints import FAN_AFTER_S, FILL_WAIT_S, HOT_LAG_S, HUMID_S, METER_UNITS, MeterHint, SpotHint, meter_claims
+from .engine.hints import (
+    FAN_AFTER_S,
+    FILL_WAIT_S,
+    HOT_LAG_S,
+    HUMID_S,
+    METER_UNITS,
+    REFILL,
+    MeterHint,
+    SpotHint,
+    meter_claims,
+)
 from .engine.tune import REFILL_KEYS, Tuned, tune, tune_refills
 
 _LOGGER = logging.getLogger(__name__)
 
 # How Flowprint reads hints into a use's context; a new one rereads the kept uses once (0.2.14: the tank busy after a big
-# draw, the sink just after a shower).
-CONTEXT_VERSION = 4
+# draw, the sink just after a shower; 0.2.31: a meter may claim a kept shower's use when its bathroom was empty).
+CONTEXT_VERSION = 5
 
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
@@ -923,6 +933,8 @@ class Flowprint:
         for rec in records:
             ctx = self.hints.context(rec.start, lines, rec.end)
             ctx.update(self.hints.later_context(rec.start, rec.end, rec.volume, lines, tank_busy=self.book.tank_busy(rec.start)))
+            if REFILL in rec.context:  # (a leak's top-up stays one: the alert that knew it is gone)
+                ctx[REFILL] = rec.context[REFILL]
             rec.context = ctx
         for meter in self.hints.meters:  # (what each appliance's own meter counted: its uses, whatever their shape)
             if (line := lines.get(meter.entity_id)) is not None:

@@ -388,6 +388,24 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   toilet's bigger top-ups -- and replayed at four top-ups, the guest toilet's looked like 0.41-0.45 gal every ~33
   minutes (11-15, 11-26). On the house tonight: 5 -> 4 tried and not kept (an episode lost, two more alerts).
 
+- **0.2.31.** What one day on the house showed (2026-12-01):
+  - **A turned-down shower kept running.** A shower started at 4.0 gal/min and turned down to 1.4 for eight minutes;
+    the fall was within MATCH of its own flow, so the splitter closed it, and the eight minutes, with no open use to
+    hold them, went to a 40 s use (13.7 gal: 20 gal/min). A fall that leaves water flowing that no open use accounts
+    for (KEEP_SHARE of the closed use's flow or more, held HOLD_S) is now a turn-down. The book had 26 such uses since
+    11-15 (59 gal); they stay as they were, the uses to come are split right.
+  - **A leak's top-ups are no fixture's.** A toilet topped itself up every 4-5 minutes for eight hours, each a 30 s
+    trickle and 0.18 gal; a hundred went to a bedroom bathroom's faucet (shaped like its rinses, 6-7 uses a day became 111), and
+    the alert, from no flush it could see, named the faucet. While a Repeated refills episode runs, its top-ups (and
+    the other half of one the meter cut in two, COMPANION_S) are marked (REFILL), go to no fixture and make none; the
+    episode ends after STOP_GAPS of its gaps with none, and the kept toilet that flushed just before is named: on the
+    house, the Master's at 5:28 PM, as in seven of its eight episodes since 11-15.
+  - **A meter may claim a kept shower's use when its bathroom was empty.** Two of the washer's 5.4 gal fills ran like
+    a short shower and went to the Master's while the house's sensors had people upstairs; the shower's uses were
+    never claimable, so the washer's meter couldn't take them back (Laundry 4.6 gal of the 20.2 it counted). A kept
+    toilet's never are; a shower's or a bath's are unless someone was in its bathroom (motion or humidity) or no room
+    said. CONTEXT_VERSION 5 rereads the uses once with it.
+
 ## Testing
 
 - `tools/check_book.py local/<house>`: the self-check on a house's own book, regrouped with today's code.

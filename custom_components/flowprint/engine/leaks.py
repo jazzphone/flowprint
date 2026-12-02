@@ -32,7 +32,7 @@ from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from .fixtures import Book, Fixture, Record
-from .hints import ROOMS
+from .hints import REFILL, ROOMS
 from .splitter import Live
 from .units import GPM
 
@@ -64,6 +64,9 @@ class LeakSettings:
     timezone: str = "UTC"
 
 
+STOP_GAPS = 3  # a refills episode has stopped when no top-up came for this many of its gaps
+COMPANION_S = 60.0  # a top-up the meter cut in two: its halves at most this far apart (s)
+
 KINDS = ("continuous", "low_flow", "too_long", "refills", "unusual")
 
 
@@ -76,6 +79,13 @@ class Alert:
     uses: list[str] = field(default_factory=list)
     certain: bool = False
     until: float | None = None  # refills and unusual end on their own then
+    # refills: one top-up's size (L) and their typical gap (s); the last one; and when the toilet that stopped them
+    # was named
+    size: float = 0.0
+    gap: float = 0.0
+    last: float = 0.0
+    named_for: float = 0.0  # the last top-up when the toilet that stopped them was looked for
+    drew: float = 0.0  # what one top-up drew (L), both halves when the meter cut it in two
 
 
 class LeakWatch:
@@ -132,8 +142,22 @@ class LeakWatch:
         """The use checks, for a use just kept in the book. Returns the alerts that began."""
         self._typical = self._longest = None
         began: list[Alert] = []
+        self._refills_stopped(rec)
         if (a := self._refills(rec)) is not None:
             began.append(a)
+            alike = [r for r in self.book.records if r.id in set(a.uses)]
+            halves = {r.id: self._companions(a, r) for r in alike}
+            self.book.refills(alike + [c for cs in halves.values() for c in cs])
+            a.drew = statistics.median(r.volume + sum(c.volume for c in halves[r.id]) for r in alike)
+            # (the meter cut each in two: say how much one drew)
+            a.text = a.text.replace(f"{a.size / GPM:.2f} gal draw", f"{a.drew / GPM:.2f} gal draw", 1)
+        elif (a := self.active.get("refills")) is not None and self._one_more(a, rec):
+            a.uses.append(rec.id)
+            a.last = rec.start
+            a.until = rec.end + self.settings.hold_s
+            self.book.refills([rec, *self._companions(a, rec)])
+        elif (a := self.active.get("refills")) is not None and self._companion(a, rec):
+            self.book.refills([rec])
         if (a := self._unusual(rec, away)) is not None:
             began.append(a)
         self._expire(rec.end)
@@ -188,8 +212,8 @@ class LeakWatch:
 
     def _refills(self, rec: Record) -> Alert | None:
         s = self.settings
-        if "refills" in self.active or not self._top_up(rec):
-            return None
+        if (a := self.active.get("refills")) is not None and not self._over(a, rec.start) or not self._top_up(rec):
+            return None  # (an episode that has stopped holds its alert, but a new one may begin)
         alike = sorted((
             r for r in self.book.records
             if rec.start - s.refills_window_s <= r.start <= rec.start and self._top_up(r)
@@ -212,8 +236,60 @@ class LeakWatch:
             "refills", alike[0].start,
             f"The same {vol / GPM:.2f} gal draw {len(alike)} times about every {_span(mean)}. {why} "
             "(Name it if it's an ice maker or a softener.)",
-            fixture=toilet[0].id if toilet else rec.fixture, uses=[r.id for r in alike], until=rec.end + s.hold_s,
+            fixture=toilet[0].id if toilet else None, uses=[r.id for r in alike], until=rec.end + s.hold_s,
+            size=vol, gap=statistics.median(gaps), last=alike[-1].start,
         )
+
+    @staticmethod
+    def _over(alert: Alert, t: float) -> bool:
+        """The episode has stopped: no top-up for STOP_GAPS of its gaps (the alert itself holds on for the person)."""
+        return not alert.gap or t - alert.last > STOP_GAPS * alert.gap
+
+    def _one_more(self, alert: Alert, rec: Record) -> bool:
+        """Another top-up of the episode the alert holds: alike, while it runs."""
+        return (not self._over(alert, rec.start) and self._top_up(rec)
+                and abs(rec.volume - alert.size) <= self.settings.refills_alike * alert.size)
+
+    def _companions(self, alert: Alert, top_up: Record) -> list[Record]:
+        """The other half of a top-up the meter cut in two (a fill valve easing open, then filling): another small
+        draw ending just before it or starting just after it."""
+        return [r for r in self.book.records if r.id != top_up.id and r.context.get(REFILL) != "on"
+                and (top_up.start - COMPANION_S <= r.end <= top_up.start or top_up.end <= r.start <= top_up.end + COMPANION_S)
+                and self._top_up(r)]
+
+    def _companion(self, alert: Alert, rec: Record) -> bool:
+        """A small draw just after one of the episode's top-ups: its other half."""
+        return not self._over(alert, rec.start) and self._top_up(rec) and any(
+            r.context.get(REFILL) == "on" and r.end <= rec.start <= r.end + COMPANION_S
+            for r in self.book.records[-20:] if r.id != rec.id)
+
+    def _refills_stopped(self, rec: Record) -> None:
+        """The top-ups have stopped (none for STOP_GAPS of their gaps): the kept toilet that flushed just before they
+        stopped is the one that leaked -- flushing reseated its flapper (on one house, 2026-12-01: a hundred top-ups
+        over eight hours, from no flush the alert could see, until the Master's at 5:28 PM)."""
+        a = self.active.get("refills")
+        if a is None or a.named_for == a.last or not self._over(a, rec.start):
+            return
+        a.named_for = a.last
+        flush = self._flushed_between(a.last - a.gap, a.last + STOP_GAPS * a.gap)
+        if flush is None:
+            return
+        fx, t = flush
+        when = dt.datetime.fromtimestamp(t, self._tz).strftime("%-I:%M %p")
+        a.fixture = fx.id
+        a.text = (f"The same {(a.drew or a.size) / GPM:.2f} gal draw {len(a.uses)} times about every {_span(a.gap)}, for "
+                  f"{_span(a.last - a.since)}. They stopped when {fx.name} flushed at {when}: its flapper is likely "
+                  "the one not sealing.")
+
+    def _flushed_between(self, start: float, end: float) -> tuple[Fixture, float] | None:
+        """The kept toilet that flushed first between start and end, and when."""
+        best = None
+        for r in self.book.records:
+            fx = self.book.fixtures.get(r.fixture) if r.fixture else None
+            if fx is not None and fx.confirmed and fx.kind == "toilet" and start <= r.start <= end and (
+                    best is None or r.start < best[1]):
+                best = (fx, r.start)
+        return best
 
     def _flushed_before(self, t: float) -> tuple[Fixture, float] | None:
         """The kept toilet that flushed last in the hour before t, and when."""

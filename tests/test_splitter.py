@@ -70,6 +70,16 @@ def test_a_faucet_turned_down_is_one_adjusted_use():
     assert 3.0 < u.flow < 6.0
 
 
+def test_a_shower_turned_down_by_about_its_own_flow_is_still_running():
+    """The house, 2026-12-01: a shower started at 4.0 gal/min and turned down to 1.4 for eight minutes. The fall was
+    within MATCH of the shower's own flow, so it closed, and the eight minutes went to a 40 s use (20 gal/min)."""
+    run = one_run([(0, 40, 15.3), (40, 520, 5.4)], noise=0.1)
+    (u,) = run.uses
+    assert u.adjusted and abs(u.duration - 520) <= 8
+    assert u.volume == pytest.approx(run.volume)
+    assert u.volume / u.duration * 60 < 1.3 * u.peak
+
+
 # --- overlaps --------------------------------------------------------------------------------------------------------
 
 

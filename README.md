@@ -24,9 +24,11 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
   - **Trickle**: a small flow never stops (a dripping faucet, a slab leak).
   - **Running too long**: water runs far longer than anything in your house runs at that flow (a stuck fill valve).
   - **Repeated refills**: the same small draw comes again and again at even gaps, a toilet leaking into its bowl and
-    topping its tank up. The alert names the toilet that flushed just before they began: the one whose flapper didn't
-    seal. Alike by how much water each drew, so it counts a top-up the meter showed as a quick burst and one it
-    smeared into a slow trickle the same.
+    topping its tank up. The alert names the toilet that flushed just before they began, and once they stop, the one
+    whose flush stopped them (flushing reseats a flapper): the one whose flapper isn't sealing. Alike by how much water
+    each drew, so it counts a top-up the meter showed as a quick burst and one it smeared into a slow trickle the
+    same, and one it cut in two as one. Top-ups go to no fixture, so a faucet that runs like them doesn't learn their
+    shape.
   - **Unusual use**: a big use happens in the quiet hours or while you're away, with no appliance running.
 - **Other**, a device for everything not in a fixture you kept (candidates, unsorted uses, ones you said aren't
   fixtures), so your fixtures and Other always add up to all your water.

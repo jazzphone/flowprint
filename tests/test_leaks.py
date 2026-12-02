@@ -243,3 +243,52 @@ def test_top_ups_of_a_kept_ice_maker_or_with_people_around_are_not_refills():
     assert refills(book, watch(book), gap=600) == []
     other = Book()
     assert refills(other, watch(other), gap=600, ctx={"rooms": "Kitchen"}) == []
+
+
+# --- 0.2.31: a leak's top-ups are no fixture's, and the flush that stops them names the toilet ---------------------------
+
+
+def top_up(book, w, t, secs, gal, ctx=None):
+    flow = gal * GPM / secs * 60
+    return book.add(Use(start=t, end=t + secs, flow=flow, peak=flow, volume=gal * GPM), dict(ctx or {})), w
+
+
+def test_a_leaking_toilets_top_ups_cut_in_two_leave_the_faucet_and_its_flush_that_stops_them_names_it():
+    """The house, 2026-12-01: from 9:05 AM a toilet topped itself up every 4-5 minutes, each a 30 s trickle of 0.03 gal
+    then 0.18 gal, a hundred times, until the Master's flush at 5:28 PM. The top-ups went to a bedroom bathroom's faucet (it ran
+    like them), and the alert, from no flush it could see, named that faucet."""
+    book = Book()
+    for u in made(10, 3.0, 32, T0 - 10**6, 3600 * 5):  # the Master toilet, kept
+        book.add(u, {"rooms": "Master Bath"})
+    for u in made(20, 0.55, 20, T0 - 10**6 + 1800, 3600 * 3, seed=2):  # a bedroom bathroom's faucet: a 0.18 gal rinse
+        book.add(u, {"rooms": "Kid Bath"})
+    book.regroup()
+    toilet = next(f for f in book.fixtures.values() if f.kind == "toilet")
+    faucet = next(f for f in book.fixtures.values() if f.id != toilet.id)
+    book.rename(toilet.id, "Master Bath Toilet")
+    book.rename(faucet.id, "Kid Bath Faucet")
+    w = watch(book)
+    out, trickles, tops = [], [], []
+    for i in range(14):
+        t = T0 + i * 270
+        rec, _ = top_up(book, w, t, 30, 0.03)
+        trickles.append(rec)
+        out += w.use(rec)
+        rec, _ = top_up(book, w, t + 45, 20, 0.18)
+        tops.append(rec)
+        out += w.use(rec)
+    end = T0 + 14 * 270
+    flush = book.add(made(1, 3.0, 32, end, 0, seed=5)[0], {"rooms": "Master Bath"})
+    assert flush.fixture == toilet.id
+    out += w.use(flush)
+    later = book.add(made(1, 0.55, 20, end + 3600, 0, seed=6)[0], {})  # (an hour on: someone rinses)
+    out += w.use(later)
+    (a,) = [x for x in out if x.kind == "refills"]
+    assert all(r.context.get("refill") == "on" and r.fixture is None for r in tops[3:]), [r.fixture for r in tops]
+    assert sum(r.context.get("refill") == "on" for r in trickles) >= 10
+    assert a.fixture == toilet.id and "They stopped when Master Bath Toilet flushed" in a.text, a.text
+    assert "0.21 gal draw" in a.text  # (one top-up: both halves)
+    assert "refill" not in later.context and later.fixture == faucet.id  # (the episode has stopped)
+    book.regroup()
+    assert all(r.fixture is None for r in tops[3:]) and faucet.id not in {r.fixture for r in tops + trickles}
+    assert not any(f.kind != "toilet" and not f.confirmed for f in book.fixtures.values())  # (nor a fixture of their own)
