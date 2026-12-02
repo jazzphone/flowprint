@@ -37,7 +37,7 @@ from .fixtures import (
     Record,
     _shares,
 )
-from .hints import AFTER, COLD_BELOW, FANS, HOT_FROM, HOT_RATE, OWN_KEYS, Hints
+from .hints import AFTER, COLD_BELOW, FANS, HOT_FROM, HOT_RATE, OWN_KEYS, REFILL, Hints
 
 KEEP_ROOM = 0.5  # a room holding this share of a fixture's uses names it
 SURE_ROOM = 0.7
@@ -125,6 +125,12 @@ def appliance_of(book: Book, members: list[Record], hints: Hints | None = None) 
 def recommend(book: Book, fid: str, hints: Hints | None = None) -> Recommendation:
     fx = book.fixtures[fid]
     members = book.uses_of(fid)
+    if not fx.confirmed and members and sum(1 for r in members if r.context.get(REFILL)) * 2 >= len(members):
+        # (a leak's top-ups: never sure, whatever their shape -- kept as Small use they'd quiet the alert)
+        return Recommendation(fid, "keep", [book._free_name_like("Ice Maker", fid)], "small", "low", [
+            "these are the top-ups Repeated refills found: a toilet leaking into its bowl, most likely",
+            ("keep it as Small use only if it's an ice maker or a water softener (that quiets the alert); "
+             "if it's a toilet, fix its flapper and leave this be")])
     n = len(members)
     kind = fx.kind
     reasons: list[str] = []

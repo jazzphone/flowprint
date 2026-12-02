@@ -290,5 +290,40 @@ def test_a_leaking_toilets_top_ups_cut_in_two_leave_the_faucet_and_its_flush_tha
     assert "0.21 gal draw" in a.text  # (one top-up: both halves)
     assert "refill" not in later.context and later.fixture == faucet.id  # (the episode has stopped)
     book.regroup()
-    assert all(r.fixture is None for r in tops[3:]) and faucet.id not in {r.fixture for r in tops + trickles}
-    assert not any(f.kind != "toilet" and not f.confirmed for f in book.fixtures.values())  # (nor a fixture of their own)
+    assert faucet.id not in {r.fixture for r in tops[3:] + trickles[3:]} and later.fixture == faucet.id
+    for f in book.fixtures.values():  # (a candidate of their own, at most: for an ice maker to be kept as one)
+        if not f.confirmed:
+            assert all(r.context.get("refill") == "on" for r in book.uses_of(f.id))
+
+
+def test_a_night_marks_an_episode_an_alert_lost_and_an_ice_makers_top_ups_can_still_be_kept_as_one():
+    """An alert open when Home Assistant restarts is gone, and its top-ups with it: each night replays the book and
+    marks them. Marked top-ups crowd only among themselves, so an ice maker the alert caught still shows up as a
+    candidate to keep as Small use, which quiets it."""
+    from flowprint_engine.leaks import mark_refills
+
+    book = Book()
+    for u in made(20, 0.55, 20, T0 - 10**6, 3600 * 3, seed=2):  # a faucet that runs like the top-ups
+        book.add(u, {"rooms": "Kitchen"})
+    book.regroup()
+    (faucet,) = book.fixtures.values()
+    book.rename(faucet.id, "Kitchen Faucet")
+    tops = [book.add(u, {}) for u in made(12, 0.5, 21, T0, 600, seed=7)]  # (no alert saw them)
+    assert any(r.fixture == faucet.id for r in tops)
+    assert mark_refills(book, LeakSettings()) >= 10
+    book.regroup()
+    assert faucet.id not in {r.fixture for r in tops}
+    (cand,) = [f for f in book.fixtures.values() if not f.confirmed]
+    assert {r.id for r in book.uses_of(cand.id)} <= {r.id for r in tops} and cand.name == "Top-ups"  # (top-ups only)
+    from flowprint_engine import recommend
+
+    rec = recommend(book, cand.id)
+    assert rec.confidence == "low" and "toilet" in " ".join(rec.reasons)  # (never kept with the sure ones)
+    book.rename(cand.id, "Ice Maker")
+    book.set_kind(cand.id, "small")
+    book.regroup()
+    assert all(r.fixture == cand.id for r in tops if r.context.get("refill"))
+    more = [book.add(u, {}) for u in made(6, 0.5, 21, T0 + 86400, 600, seed=8)]
+    assert all(r.fixture == cand.id for r in more)
+    w = watch(book)
+    assert [a for r in more for a in w.use(r)] == []  # (kept as an ice maker: quiet)

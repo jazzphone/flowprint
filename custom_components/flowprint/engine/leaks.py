@@ -141,6 +141,14 @@ class LeakWatch:
     def use(self, rec: Record, away: bool = False) -> list[Alert]:
         """The use checks, for a use just kept in the book. Returns the alerts that began."""
         self._typical = self._longest = None
+        began: list[Alert] = self._refill_use(rec)
+        if (a := self._unusual(rec, away)) is not None:
+            began.append(a)
+        self._expire(rec.end)
+        return began
+
+    def _refill_use(self, rec: Record) -> list[Alert]:
+        """The refills check for one use: an episode begins, goes on (its top-ups marked), or stops (and is named)."""
         began: list[Alert] = []
         self._refills_stopped(rec)
         if (a := self._refills(rec)) is not None:
@@ -158,9 +166,6 @@ class LeakWatch:
             self.book.refills([rec, *self._companions(a, rec)])
         elif (a := self.active.get("refills")) is not None and self._companion(a, rec):
             self.book.refills([rec])
-        if (a := self._unusual(rec, away)) is not None:
-            began.append(a)
-        self._expire(rec.end)
         return began
 
     def clear(self, kind: str) -> None:
@@ -322,6 +327,18 @@ class LeakWatch:
             f"{rec.volume / GPM:.1f} gal over {_span(rec.duration)}{what} {when}",
             fixture=rec.fixture, uses=[rec.id], until=rec.end + s.hold_s,
         )
+
+
+def mark_refills(book: Book, settings: LeakSettings | None = None) -> int:
+    """Every Repeated refills episode in the book, replayed use by use, its top-ups marked as they would have been live
+    (each night, before the regroup: an alert open when Home Assistant restarted is gone, and its top-ups with it).
+    Returns how many uses it marked."""
+    w = LeakWatch(book, settings)
+    before = sum(1 for r in book.records if r.context.get(REFILL))
+    for rec in sorted(book.records, key=lambda r: r.start):
+        w._expire(rec.start)
+        w._refill_use(rec)
+    return sum(1 for r in book.records if r.context.get(REFILL)) - before
 
 
 def _span(seconds: float) -> str:

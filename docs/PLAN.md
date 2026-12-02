@@ -405,6 +405,12 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     never claimable, so the washer's meter couldn't take them back (Laundry 4.6 gal of the 20.2 it counted). A kept
     toilet's never are; a shower's or a bath's are unless someone was in its bathroom (motion or humidity) or no room
     said. CONTEXT_VERSION 5 rereads the uses once with it.
+- **0.2.32.** An alert open when Home Assistant restarts is gone, and its top-ups with it (0.2.31's own install did
+  that to the day it was built for): each night, before the regroup, `mark_refills` replays the book and marks every
+  episode's top-ups as they would have been live (251 on the house, 32 gal since 11-15). Marked top-ups no longer go
+  unfiled: they make one candidate of their own, **Top-ups**, never a faucet's, so an ice maker the alert caught can
+  still be kept as Small use, which quiets it (a kept appliance, small use or other made mostly of top-ups may hold
+  them). Its review is never sure: a toilet's top-ups kept as Small use would quiet the alert too.
 
 ## Testing
 

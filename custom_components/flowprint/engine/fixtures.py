@@ -114,6 +114,7 @@ OTHER_KIND_WORDS = (("faucet", ("sink", "faucet", "filler", "tap")), ("toilet", 
                     ("shower", ("shower",)), ("bath", ("tub", "bath")), ("irrigation", ("hose", "spigot", "sprinkler")))
 BATHROOM_WORDS = ("bath", "toilet", "powder", "restroom", "lavatory", "shower", "wc")
 BATHROOM_KINDS = ("toilet", "shower", "bath")
+TOP_UPS = "Top-ups"  # the candidate a leak's top-ups (REFILL) make
 KIND_NAMES = {
     "toilet": "Toilet",
     "shower": "Shower",
@@ -358,19 +359,30 @@ class Book:
         self._refit(kept)
         profiles = self._profiles(kept)
         pool: list[Record] = []
+        refills: list[Record] = []
         for r in self.records:
             if r.pinned:
                 continue
             r.fixture = self._place(r, kept, profiles)
-            if r.fixture is None and not r.context.get(REFILL):  # (a leak's top-ups never make a fixture of their own)
-                pool.append(r)
+            if r.fixture is None:
+                (refills if r.context.get(REFILL) else pool).append(r)
         old = [f for f in self.fixtures.values() if not (f.confirmed or f.ignored)]
         for f in old:
             del self.fixtures[f.id]
-        groups = [g for g in crowds([r.point for r in pool]) if len(g) >= MIN_USES]
+        # (a leak's top-ups never join a faucet's candidate: they are one of their own, TOP_UPS, for the person to keep
+        # as Small use if it's an ice maker the alert caught)
+        if len(refills) >= MIN_USES:
+            was = next((f for f in old if f.name == TOP_UPS), None)
+            if was:
+                old.remove(was)
+            fx = Fixture(id=was.id if was else self._fixture_id(), name=was.name if was else self._free_name_like(TOP_UPS),
+                         kind="small", parts=[_fit_part([r.point for r in refills])])
+            self.fixtures[fx.id] = fx
+            for r in refills:
+                r.fixture = fx.id
+        groups = [[pool[i] for i in g] for g in crowds([r.point for r in pool]) if len(g) >= MIN_USES]
         groups.sort(key=len, reverse=True)
-        for g in groups:
-            members = [pool[i] for i in g]
+        for members in groups:
             part = _fit_part([m.point for m in members])
             reused = next((f for f in old if math.dist(f.parts[0].center, part.center) <= SAME_CANDIDATE), None)
             if reused:
@@ -791,8 +803,11 @@ class Book:
     def _place(self, rec: Record, fixtures, profiles) -> str | None:
         """The fixture a use belongs to: the appliance whose own meter counted it; else the nearest it fits, or among
         look-alikes, the one its hints match."""
-        if rec.context.get(REFILL):  # (a leaking toilet's top-up: no fixture's, unless a person puts it somewhere)
-            return None
+        if rec.context.get(REFILL):  # (a top-up: no faucet's or toilet's; only a kept machine's, small use or other
+            # made of top-ups -- an ice maker the refills alert caught, kept as one, so it quiets the alert)
+            homes = [f for f in fixtures if f.id in self._refill_homes()]
+            fits = self._fits(rec, homes, profiles) if homes else []
+            return fits[0] if fits else None
         if (fid := self._fill_fixture(rec)) and any(f.id == fid for f in fixtures):
             self._fit_fill(fid, rec)
             return fid
@@ -808,6 +823,22 @@ class Book:
         best = [(n, fid) for fid, n in counts.items() if (f := self.fixtures.get(fid)) is not None and f.confirmed
                 and not f.ignored and f.kind == "appliance" and n >= METER_MIN_USES]
         return max(best)[1] if best else None
+
+    def _refill_homes(self) -> set[str]:
+        """The kept appliances, small uses and others that hold mostly top-ups (REFILL): where a top-up may go."""
+        memo = getattr(self, "_memo", None)
+        if memo is not None and "refill_homes" in memo:
+            return memo["refill_homes"]
+        n, marked = Counter(), Counter()
+        for r in self.records:
+            if r.fixture:
+                n[r.fixture] += 1
+                marked[r.fixture] += bool(r.context.get(REFILL))
+        out = {fid for fid, k in marked.items() if 2 * k >= n[fid] and (f := self.fixtures.get(fid)) is not None
+               and f.confirmed and f.kind in ("appliance", "small", "other", "irrigation")}
+        if memo is not None:
+            memo["refill_homes"] = out
+        return out
 
     def refills(self, records: list[Record]) -> None:
         """These uses were a leaking toilet's top-ups (engine.leaks): each says so, and leaves the fixture it went to (a

@@ -104,6 +104,7 @@ from .engine.hints import (
     SpotHint,
     meter_claims,
 )
+from .engine.leaks import mark_refills
 from .engine.tune import REFILL_KEYS, Tuned, tune, tune_refills
 
 _LOGGER = logging.getLogger(__name__)
@@ -760,6 +761,8 @@ class Flowprint:
     def _nightly(self, now: dt.datetime) -> None:
         self.book.prune(now.timestamp())
         recent = {r.id: r.fixture for r in self.book.records if r.start >= now.timestamp() - CHECK_DAYS * 86400}
+        if marked := mark_refills(self.book, self.settings):  # (a leak's top-ups, an alert lost to a restart's too)
+            _LOGGER.info("Flowprint marked %d uses as a leaking toilet's top-ups", marked)
         self.regroup()
         moved = sum(1 for r in self.book.records if r.id in recent and recent[r.id] != r.fixture)
         found = self.check(moved / len(recent) if recent else None)

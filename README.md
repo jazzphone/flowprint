@@ -27,8 +27,8 @@ It runs inside Home Assistant on your own hardware. Nothing goes to the cloud.
     topping its tank up. The alert names the toilet that flushed just before they began, and once they stop, the one
     whose flush stopped them (flushing reseats a flapper): the one whose flapper isn't sealing. Alike by how much water
     each drew, so it counts a top-up the meter showed as a quick burst and one it smeared into a slow trickle the
-    same, and one it cut in two as one. Top-ups go to no fixture, so a faucet that runs like them doesn't learn their
-    shape.
+    same, and one it cut in two as one. Top-ups go to a candidate of their own, **Top-ups**, never a faucet, so a
+    faucet that runs like them doesn't learn their shape.
   - **Unusual use**: a big use happens in the quiet hours or while you're away, with no appliance running.
 - **Other**, a device for everything not in a fixture you kept (candidates, unsorted uses, ones you said aren't
   fixtures), so your fixtures and Other always add up to all your water.
@@ -167,8 +167,9 @@ The **Fixtures to review** sensor tells you when there's something new to look a
 
 **Good to know:**
 - **Ice makers, water softeners and fridge dispensers** refill on their own, which looks like a leaking toilet. When
-  one shows up, keep it and choose the kind *Small use* or *Appliance*. Flowprint then stops counting it toward
-  Repeated refills.
+  one shows up (if Repeated refills caught it first, as **Top-ups**), keep it and choose the kind *Small use* or
+  *Appliance*. Flowprint then stops counting it toward Repeated refills. If it's a toilet, fix the toilet and leave
+  Top-ups be.
 - **Two sinks in one bathroom** that run the same usually stay one fixture ("Primary Bath Faucet"). Flowprint can only
   split them if they run differently or have a sensor each.
 - **Appliance fills** are found when a machine's running sensor says so. Flowprint's review says "most of its uses
