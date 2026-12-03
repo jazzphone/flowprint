@@ -472,6 +472,19 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   - Still open: a short bump in the middle of a long level (a sink for a minute during a shower, 35% of its flow) can
     be missed by the stretches' binary segmentation, which looks for one cut at a time; a rise that opens two uses at
     once (a faucet and a flush) is read as one.
+- **0.2.36.** **A use's own room reaches a little further** (`Book._room_own`). The first night of 0.2.35 on the house
+  (12-02, a busy morning before a trip) split cleanly -- the 03:37 showers matched the bathrooms' humidity, every flush
+  came out whole -- but a 7-minute trickle at the primary bathroom's sink, someone there the whole time, went to a kid's
+  bathroom faucet nobody was in. The primary faucet has 17 tight parts, and its uses fall in their gaps: 2.6-3.6 spreads
+  out, past JOIN, while the kid's faucet, 3 wide parts, fits them. The room settled look-alikes only among the fixtures
+  a use already fits (0.2.20), so the room's own faucet was never asked. Now, when every look-alike of a kind a use fits
+  is named for a room no one was in as it started, the use's room's own fixture of that kind counts as fitting out to
+  ROOM_JOIN (4 spreads). A look-alike of a room someone was in keeps the old rule (the room hint may be the other
+  person's), and an unnamed group of that kind keeps it too.
+  - **Checked against the book** (1,797 uses re-placed, the house's options): 16 move. Of those started with one
+    bathroom active, 13 move into it and none out of it; 3 started with several rooms active and can't be told. Over
+    all the uses with one bathroom active, the ones placed in another bathroom: 13 of 369 -> 6 of 375 (more of them
+    now land on a bathroom's fixture at all). Placing only: the splitter is 0.2.35's.
 
 ## Testing
 

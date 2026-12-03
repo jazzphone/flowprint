@@ -762,6 +762,31 @@ def test_the_uses_room_settles_two_look_alike_faucets_as_it_comes_in():
         assert book.alternatives(rec) == [kitchen.id if i % 2 else bath.id]  # (still offered: the sensor may be wrong)
 
 
+def test_a_uses_own_rooms_faucet_a_little_out_takes_it_from_a_faucet_of_a_room_no_one_was_in():
+    """The house, 2026-12-02 (0.2.36): the primary bathroom's sink uses fell in the gaps of its faucet's many tight parts,
+    2.6-3.6 spreads out, and went to a kid's bathroom faucet nobody was in."""
+    from flowprint_engine.fixtures import JOIN, ROOM_JOIN, Fixture, Part, fingerprint
+
+    book = Book()
+    hall = Fixture("f1", "Hall Bath Faucet", "faucet", [Part(fingerprint(0.6 * GPM, 30))], confirmed=True)
+    kid = Fixture("f2", "Kid Bath Faucet", "faucet", [Part(fingerprint(0.75 * GPM, 30), (1.0, 1.0))], confirmed=True)
+    book.fixtures = {f.id: f for f in (hall, kid)}
+    flow = 0.72 * GPM
+
+    def use(i):
+        return Use(start=T0 + i * 3600, end=T0 + i * 3600 + 30, flow=flow, peak=flow, volume=flow / 2)
+
+    assert JOIN < hall.distance(fingerprint(flow, 30)) <= ROOM_JOIN and kid.distance(fingerprint(flow, 30)) <= JOIN
+    book.add(use(0), ctx("Kid Bath"))
+    alone = book.add(use(1), ctx("Hall Bath"))
+    both = book.add(use(2), {"room": "Hall Bath", "rooms": "Hall Bath,Kid Bath"})  # (someone in the kid's bathroom too)
+    nobody = book.add(use(3), {})
+    assert (alone.fixture, both.fixture, nobody.fixture) == (hall.id, kid.id, kid.id)
+    far = 0.6 * 1.3 * GPM  # (over 4 spreads out: not the hall faucet's, whatever the room)
+    assert book.add(Use(start=T0 + 4 * 3600, end=T0 + 4 * 3600 + 30, flow=far, peak=far, volume=far / 2),
+                    ctx("Hall Bath")).fixture == kid.id
+
+
 def test_habits_are_a_uses_part_of_the_day_its_day_and_the_people_home():
     from flowprint_engine.hints import DAY, PEOPLE, WHEN
 

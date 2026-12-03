@@ -44,6 +44,10 @@ DURATION_UNIT = 0.25
 MIN_SPREAD = 0.6
 # A use joins a fixture's part when it is within this many spreads of its center.
 JOIN = 2.5
+# (0.2.36) ...or, for the use's own room's fixture, this many, when the look-alikes it fits are of rooms no one was in:
+# a faucet of many tight parts has gaps a use of its falls in (on one house the primary bathroom's sink uses, 2.6-3.6
+# out, went to a kid's bathroom faucet nobody was in).
+ROOM_JOIN = 4.0
 
 # --- grouping -------------------------------------------------------------------------------------------------------
 CELL = 0.5  # units; uses are counted in cells this size before the crowds are found
@@ -928,7 +932,7 @@ class Book:
         near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN
                                 and not (f.kind == "faucet" and _flow(rec) > FAUCET_MAX_LPM)], rec.context)
         if by_room:
-            near = self._room_kept(self._appliance_kept(self._meter_kept(near, rec), rec), rec)
+            near = self._room_kept(self._appliance_kept(self._meter_kept(near, rec), rec), rec, fixtures)
         if len(near) <= 1:
             return [f.id for f, _ in near]
         values = _values(profiles)
@@ -1067,14 +1071,20 @@ class Book:
             return memo["meter", key]
         return self.meter_fixture(key)
 
-    def _room_kept(self, near: list, rec: Record) -> list:
+    def _room_kept(self, near: list, rec: Record, fixtures=()) -> list:
         """(0.2.20) Of look-alikes -- kept fixtures of one kind, each named for its room, that a use fits alike -- the
         one named for the use's room: its room decides, as the use comes in, what Check kept fixtures would otherwise
         offer to move later. Its room: a toilet's flush just before, else the one room whose humidity rose for a long
-        use, else the room someone was in. Nothing is pinned: a better word later moves it again."""
-        if len(near) <= 1 or not (room := _use_room(rec)):
+        use, else the room someone was in. Nothing is pinned: a better word later moves it again.
+
+        (0.2.36) The room's own fixture of a look-alike's kind counts as fitting out to ROOM_JOIN, when every
+        look-alike of that kind it fits is of a room no one was in as the use started."""
+        if not (room := _use_room(rec)):
             return near
         pre = room.casefold() + " "
+        near = near + self._room_own(near, rec, fixtures, pre)
+        if len(near) <= 1:
+            return near
         mine = {f.kind for f, _ in near if f.confirmed and not f.ignored and f.name.casefold().startswith(pre)}
         if not mine:
             return near
@@ -1082,6 +1092,26 @@ class Book:
         return [(f, d) for f, d in near if not (
             f.confirmed and f.kind in mine and not f.name.casefold().startswith(pre)
             and any(f.name.casefold().startswith(r.casefold() + " ") for r in rooms))]
+
+    def _room_own(self, near: list, rec: Record, fixtures, pre: str) -> list:
+        """(0.2.36) The use's room's kept fixtures it fits only out to ROOM_JOIN, of each kind whose look-alikes it fits
+        (within JOIN) are all named for another room, none of which was active as the use started."""
+        if not near or not fixtures:
+            return []
+        rooms, active = self._room_names(), {r.casefold() for r in _active(rec)}
+
+        def elsewhere(f: Fixture) -> bool:  # (named for another room, which no one was in)
+            name = f.name.casefold()
+            here = next((r.casefold() for r in rooms if name.startswith(r.casefold() + " ")), None)
+            return here is not None and here + " " != pre and here not in active
+
+        kinds = {f.kind for f, _ in near if f.confirmed and not f.ignored}
+        kinds = {k for k in kinds if all(elsewhere(f) for f, _ in near if f.kind == k)}
+        have, p = {f.id for f, _ in near}, rec.point
+        return [(f, d) for f in fixtures
+                if f.id not in have and f.confirmed and not f.ignored and f.kind in kinds
+                and f.name.casefold().startswith(pre) and JOIN < (d := f.distance(p)) <= ROOM_JOIN
+                and not (f.kind == "faucet" and _flow(rec) > FAUCET_MAX_LPM)]
 
     def _room_names(self) -> set[str]:
         """The rooms the house's uses and its inventory know (kept until the uses change)."""
