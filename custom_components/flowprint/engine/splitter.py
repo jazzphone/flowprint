@@ -107,9 +107,10 @@ class Splitter:
         last = max(self._readings[-1].t, self._seen) if self._readings else 0.0
         if self._readings and reading.t - last > LOST_S:
             out = self._close(last + LOST_S, lost=True)
+        if reading.flow is None:  # (0.2.34) the sensor dropped off (its Wi-Fi): a gap, not the water stopping. The
+            # flow holds as it was until it's back, within LOST_S; longer, the run ends as lost, as for a silent sensor
+            return out
         self._seen = max(self._seen, reading.t)
-        if reading.flow is None:
-            return self._close(reading.t, lost=True) if self._readings else out
         if reading.flow > 0:
             self._readings.append(reading)
             return out

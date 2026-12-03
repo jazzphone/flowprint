@@ -31,6 +31,12 @@ KEEP_DAYS = 60
 STORE_VERSION = 1
 SAVE_DELAY_S = 120
 TICK_S = 30
+# (0.2.34) After a restart, the water Flowprint didn't see -- a use running when Home Assistant stopped, and the meter's
+# readings until it listened again -- is read back from the recorder, as far back as this (s).
+CATCH_UP_S = 86400
+# A zero a meter reports as it comes back (Home Assistant starting, before its first reading), water flowing before it
+# and again within this (s), is no stop
+BLIP_S = 15
 TIMELINE_KEEP_S = 3600
 
 # Areas whose names say they have water, for the rooms first suggested at setup.

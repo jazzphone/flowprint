@@ -414,6 +414,23 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
 - **0.2.33.** The night's marking moved a day's 150 top-ups into Top-ups, and Health read it as a restless regroup (25%
   of the last days' uses moved). A leak's top-ups no longer count toward the unstable check (`checks.moved_share`),
   which the nightly run and `tools/check_book.py` now share.
+- **0.2.34.** One evening on the house (2026-12-02): a daughter's 24-minute shower, a toilet's new flapper refilling,
+  a sink. The Droplet dropped off its Wi-Fi for 55 s, which ended the shower as lost; then a restart threw away what
+  had come since, and the humidity check the shower was waiting for. Its pieces went to two faucets.
+  - **A dropout is a gap** (`Splitter.feed`): an unavailable reading no longer ends the run; within LOST_S it carries
+    on as it was.
+  - **A restart catches up** (`core._catch_up`): a use still running at the stop isn't ended there; at the start the
+    meter and the hint sensors are read back from the recorder from the last run taken (`caught_to`), live readings
+    held meanwhile, and the uses whose later word was due (`later_due`) get it. The zero a meter reports as it comes
+    back, water flowing again within BLIP_S, is dropped.
+  - **Humidity files a shower** (`Book._humid_shower`, `settle_humid`): a use as long as a shower whose humidity rose in
+    one room only is that room's kept shower or bath within HUMID_JOIN (5 spreads), not only JOIN, and it moves there
+    when the humidity comes in. Across three weeks of the house's book this moved 5 uses, each to the shower it was: a
+    daughter's 14-minute shower from another bathroom's faucet, three Master showers (2.3-2.7 gal/min) from the
+    kitchen faucet and from none.
+  - Still open: a shower turned up by more than TURN_UP while other water comes and goes is split in layers (that
+    evening, 19 of its 33 gal stayed the shower's). The greedy pairing can't tell "turned up" from "another fixture";
+    a run explained as a whole, by the fixtures' shapes, is the way to it.
 
 ## Testing
 

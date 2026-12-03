@@ -32,6 +32,8 @@ from homeassistant.util.unit_conversion import VolumeFlowRateConverter
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
+    BLIP_S,
+    CATCH_UP_S,
     CONF_APPLIANCES,
     CONF_AWAY_ENTITY,
     CONF_CLOSE_VALVE,
@@ -289,6 +291,14 @@ class Flowprint:
         self.history_status = "waiting"
         self._unsubs: list[CALLBACK_TYPE] = []
         self._hot_pending: dict[str, CALLBACK_TYPE] = {}
+        # (0.2.34) RESTARTS: the end of the last run taken (the meter is read back from there after a restart), the
+        # uses whose later word (humidity, hot water) a restart cut off, and the live readings held while the recorder is
+        # read back (None when not catching up)
+        self._caught_to: float | None = None
+        self._later_due: list[str] = []
+        self._catching: list[tuple[Reading, bool, bool]] | None = None
+        self._stopped_at: float | None = None  # (when Home Assistant last stopped)
+        self._blip: Reading | None = None
         self._valve_closed_for: float | None = None
         # RUNNING NOW: the fixture a person said the water running now is ({run, fixture_id, at}), put on its use when it
         # ends; and what the select last showed, so it's told only when that changes
@@ -333,8 +343,18 @@ class Flowprint:
             line = self.timelines.setdefault(eid, Timeline())
             if (st := self.hass.states.get(eid)) is not None:
                 line.add(st.last_changed.timestamp(), st.state)
-        if (st := self.hass.states.get(self.flow_sensor)) is not None and (flow := to_lpm(st)) is not None and flow > 0:
-            self.splitter.feed(Reading(now, flow))
+        self._stopped_at = data.get("stopped_at")
+        self._caught_to = data.get("caught_to")
+        self._later_due = list(data.get("later_due") or [])
+        catch_up = self.history_done and self._caught_to is not None and "recorder" in self.hass.config.components
+        if catch_up:
+            self._catching = []  # (live readings wait until the recorder's are read)
+        else:
+            self._later_due = []
+            if (st := self.hass.states.get(self.flow_sensor)) is not None and (flow := to_lpm(st)) is not None and flow > 0:
+                self.splitter.feed(Reading(now, flow))
+        if self._caught_to is None:
+            self._caught_to = now  # (0.2.34's first start: from here on)
         self._unsubs += [
             async_track_state_change_event(self.hass, [self.flow_sensor], self._on_flow),
             async_track_state_report_event(self.hass, [self.flow_sensor], self._on_flow_report),
@@ -349,13 +369,20 @@ class Flowprint:
             self._hints_read = self._hints_mark()
         if not self.history_done:
             self.entry.async_create_background_task(self.hass, self._read_history(now), "flowprint history")
+        if catch_up:
+            self.entry.async_create_background_task(self.hass, self._catch_up(now), "flowprint catch-up")
 
     async def async_stop(self) -> None:
         for unsub in [*self._unsubs, *self._hot_pending.values()]:
             unsub()
         self._unsubs.clear()
+        self._later_due = list(dict.fromkeys([*self._later_due, *self._hot_pending]))
         self._hot_pending.clear()
-        if (run := self.splitter.finish(dt_util.utcnow().timestamp())) is not None:
+        self._stopped_at = dt_util.utcnow().timestamp()
+        # (a use still running is read back from the recorder at the next start, whole; without a recorder, or before
+        # the history was read, it ends here, as lost)
+        if not (self.history_done and "recorder" in self.hass.config.components) and (
+                run := self.splitter.finish(dt_util.utcnow().timestamp())) is not None:
             self._take_run(run)
         await self.store.async_save(self._data())
 
@@ -366,7 +393,9 @@ class Flowprint:
 
     def _data(self) -> dict[str, Any]:
         return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read,
-                "meter_days": self.meter_days, "health": self.health, "tuning": self.tuning}
+                "meter_days": self.meter_days, "health": self.health, "tuning": self.tuning,
+                "caught_to": self._caught_to, "later_due": list(dict.fromkeys([*self._later_due, *self._hot_pending])),
+                "stopped_at": self._stopped_at}
 
     def save(self) -> None:
         self.store.async_delay_save(self._data, SAVE_DELAY_S)
@@ -390,7 +419,9 @@ class Flowprint:
     def _on_flow(self, event: Event[EventStateChangedData]) -> None:
         if (st := event.data["new_state"]) is None:
             return
-        self._feed(Reading(st.last_changed.timestamp(), to_lpm(st)))
+        old = event.data.get("old_state")
+        self._feed(Reading(st.last_changed.timestamp(), to_lpm(st)),
+                   fresh=old is None or old.state in (STATE_UNAVAILABLE, STATE_UNKNOWN))
 
     @callback
     def _on_flow_report(self, event) -> None:
@@ -401,7 +432,20 @@ class Flowprint:
         if flow and self.splitter.running:
             self._feed(Reading(st.last_reported.timestamp(), flow), report=True)
 
-    def _feed(self, reading: Reading, report: bool = False) -> None:
+    def _feed(self, reading: Reading, report: bool = False, fresh: bool = False) -> None:
+        """A reading in (report: the same value again; fresh: the sensor's first after it was away)."""
+        if self._catching is not None:  # (the recorder is being read back: this waits its turn)
+            self._catching.append((reading, report, fresh))
+            return
+        # (0.2.34) the zero a meter may report as it comes back (Home Assistant starting, before its first reading: the
+        # house's Droplet, 2026-12-02, 0 for 3 s in a shower): held, and dropped if water flows again within BLIP_S
+        if fresh and not report and reading.flow == 0 and self.splitter.running:
+            self._blip = reading
+            return
+        if (blip := self._blip) is not None:
+            self._blip = None
+            if not (reading.flow and reading.t - blip.t <= BLIP_S):
+                self._feed(blip)
         if report:  # keeps a steady run from looking like a lost sensor; adds no change of its own
             self.splitter.touch(reading.t)
             # (a lesson's water settled at a trickle: the meter repeats the same reading, which comes as a report)
@@ -659,6 +703,7 @@ class Flowprint:
 
     def _take_run(self, run: Run) -> None:
         began: list[Alert] = []
+        self._caught_to = max(self._caught_to or 0.0, run.end)
         # (a label said while it ran goes on the use running when it was said, else the longest)
         label, self.live_label = self.live_label, None
         if label is not None and run.uses and label["run"] == run.start:
@@ -735,8 +780,8 @@ class Flowprint:
             self._hot_pending.pop(rec.id, None)
             rec.context.update(self.hints.later_context(rec.start, rec.end, rec.volume, self.timelines,
                                                         tank_busy=self.book.tank_busy(rec.start)))
-            if self.book.settle_fill(rec):  # (an appliance's fill, known now: its)
-                self.changed()
+            if self.book.settle_fill(rec) or self.book.settle_humid(rec):  # (an appliance's fill, or a shower, known
+                self.changed()  # now: its)
             self.save()
 
         return done
@@ -744,6 +789,9 @@ class Flowprint:
     @callback
     def _tick(self, now: dt.datetime) -> None:
         t = now.timestamp()
+        if (blip := self._blip) is not None and t - blip.t > BLIP_S:  # (no water after it: the zero was real)
+            self._blip = None
+            self._feed(blip)
         if self.teaching is not None and not self.splitter.running and t > self.teaching["until"]:
             self._taught_done(t)
         self.live_changed(t)
@@ -852,6 +900,49 @@ class Flowprint:
         await self.hass.services.async_call(domain, service, {"entity_id": valve}, blocking=False)
 
     # --- the history, once ---
+
+    async def _catch_up(self, now: float) -> None:
+        """(0.2.34) After a restart: the meter's readings since the last run taken, from the recorder, as if live -- a use
+        running when Home Assistant stopped ends whole, not cut at the stop -- and the hint sensors' too, so the uses
+        whose humidity or hot water was still to come get it. Then the live readings held meanwhile."""
+        from homeassistant.components.recorder import get_instance, history
+
+        since = max(self._caught_to or now, now - CATCH_UP_S)
+        last, back = since, []
+        try:
+            states = await get_instance(self.hass).async_add_executor_job(
+                lambda: history.get_significant_states(
+                    self.hass, dt_util.utc_from_timestamp(since - 3600), None, [self.flow_sensor, *self.hints.entity_ids],
+                    significant_changes_only=False, include_start_time_state=True,
+                )
+            )
+            for eid in self.hints.entity_ids:
+                line = self.timelines.setdefault(eid, Timeline())
+                for st in states.get(eid, []):
+                    if isinstance(st, State):
+                        line.add(st.last_changed.timestamp(), st.state)
+            stopped, away = self._stopped_at, False
+            for st in states.get(self.flow_sensor, []):
+                if isinstance(st, State) and (t := st.last_changed.timestamp()) > since:
+                    fresh = stopped is not None and t > stopped and not away  # (the first after Home Assistant stopped)
+                    away = away or fresh
+                    back.append((Reading(t, to_lpm(st)), False, fresh))
+                    last = max(last, t)
+        except Exception:  # (what it missed stays missed; the live readings go on)
+            _LOGGER.exception("Couldn't read back the meter since the restart")
+        held, self._catching = self._catching or [], None
+        for reading, report, fresh in [*back, *(x for x in held if x[0].t > last)]:
+            self._feed(reading, report, fresh)
+        due, self._later_due = self._later_due, []
+        by_id = {r.id: r for r in self.book.records}
+        wait = max(HOT_LAG_S if self.hints.water_heater else 0, HUMID_S if self.hints.humidity else 0)
+        for rid in due:
+            if (rec := by_id.get(rid)) is not None:
+                self._hot_pending[rid] = async_call_later(self.hass, max(5.0, rec.start + wait + 5 - now),
+                                                          self._hot_later(rec))
+        _LOGGER.debug("Flowprint read the meter back from %s; %d uses' later word due", since, len(due))
+        self.save()
+        self.changed()
 
     async def _read_history(self, until: float) -> None:
         """Read the recorder's history of the flow sensor and the hint sensors, as if it had been live."""

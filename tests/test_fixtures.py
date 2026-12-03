@@ -7,6 +7,7 @@ import random
 
 import pytest
 from flowprint_engine import GPM, Book, FixtureError, Use, guess_kind
+from flowprint_engine.fixtures import JOIN
 
 T0 = 946684800.0  # 2000-01-01
 
@@ -179,3 +180,41 @@ def test_old_uses_are_forgotten_and_an_empty_candidate_with_them():
     book.prune(T0 + 10**7)
     assert not book.records
     assert list(book.fixtures) == [toilet.id]
+
+
+def test_a_shower_its_bathroom_s_humidity_names_is_that_bathroom_s_though_run_longer_and_lower():
+    """(0.2.34) The house, 2026-12-02: a daughter's shower ran 17 minutes at 0.9 gal/min, her bathroom's humidity rising
+    and no other's. Outside her shower's shape, it went to another bathroom's busy faucet, whose looser shape took it."""
+    book = Book()
+    book.inventory = {"Kid Bath": {"shower": 1, "faucet": 1}, "Hall Bath": {"faucet": 1}}
+    for u in uses(12, 1.2, 600, 1, wobble=0.15):  # (her showers: 1.0-1.4 gal/min, 7-13 minutes)
+        book.add(u, {"room": "Kid Bath", "rooms": "Kid Bath", "humid": "Kid Bath"})
+    rng = random.Random(2)
+    for i in range(120):  # (a busy sink, its uses a few seconds to a few minutes)
+        flow, secs = rng.uniform(0.3, 1.0) * GPM, rng.uniform(5, 240)
+        start = T0 + 86400 * 2 + i * 1800
+        book.add(Use(start=start, end=start + secs, flow=flow, peak=flow, volume=flow * secs / 60),
+                 {"room": "Hall Bath", "rooms": "Hall Bath"})
+    book.regroup()
+    shower = max(book.fixtures.values(), key=lambda f: sum(r.duration for r in book.uses_of(f.id)) / len(book.uses_of(f.id)))
+    rest = [f for f in book.fixtures.values() if f.id != shower.id]
+    for f in rest[1:]:
+        book.merge(rest[0].id, f.id)
+    book.rename(shower.id, "Kid Bath Shower")
+    book.set_kind(shower.id, "shower")
+    book.rename(rest[0].id, "Hall Bath Faucet")
+    book.set_kind(rest[0].id, "faucet")
+    shower = next(f for f in book.fixtures.values() if f.name == "Kid Bath Shower")
+    sink = next(f for f in book.fixtures.values() if f.name == "Hall Bath Faucet")
+    start = T0 + 86400 * 6
+    long_low = Use(start=start, end=start + 17 * 60, flow=0.92 * GPM, peak=0.95 * GPM, volume=0.92 * GPM * 17)
+    rec = book.add(long_low, {"room": "Kitchen", "rooms": "Kitchen"})  # (as it ends: no humidity yet)
+    assert JOIN < shower.distance(rec.point) <= 5.0
+    assert rec.fixture != shower.id
+    rec.context["humid"] = "Kid Bath"  # (20 minutes on: her bathroom's humidity rose)
+    assert book.settle_humid(rec) and rec.fixture == shower.id
+    book.regroup()
+    assert rec.fixture == shower.id
+    sink_use = book.add(Use(start=start + 300, end=start + 500, flow=0.5 * GPM, peak=0.5 * GPM, volume=0.5 * GPM * 200 / 60),
+                        {"room": "Hall Bath", "rooms": "Hall Bath", "humid": "Kid Bath"})
+    assert sink_use.fixture == sink.id  # (the sink, while her humidity rose: nowhere near a shower's shape)

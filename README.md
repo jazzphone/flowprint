@@ -82,7 +82,8 @@ Setup is a few short screens. Only the first one is required.
    remove any. Each sensor's room is its **area**, so if your sensors aren't in areas yet, put them in areas first
    (Settings → Areas). Flowprint picks door sensors only if you add them. It also picks the **humidity sensors of
    bathrooms**: a shower's humidity rises in its bathroom and nowhere else, which tells two showers apart better than
-   any motion sensor.
+   any motion sensor. Once a long use's humidity has risen in one bathroom only, it goes to that bathroom's shower or
+   bath, even run longer or lower than usual.
 3. **What's in each room.** One screen for each room your sensors are in: how many toilets, showers, baths, sinks
    and water appliances it has. Flowprint fills in a guess from the room's name; put it right. It's the surest thing
    Flowprint knows: it never credits, names or splits a toilet, a shower or a bath into a room that has none (a
@@ -170,6 +171,10 @@ The **Fixtures to review** sensor tells you when there's something new to look a
   one shows up (if Repeated refills caught it first, as **Top-ups**), keep it and choose the kind *Small use* or
   *Appliance*. Flowprint then stops counting it toward Repeated refills. If it's a toilet, fix the toilet and leave
   Top-ups be.
+- **Restarts and dropouts.** A use running when Home Assistant restarts isn't lost: Flowprint reads the meter back
+  from the recorder when it starts and ends the use whole. When the meter drops off its Wi-Fi for a few minutes, the
+  use running carries on across the gap. Water that ran while Home Assistant was down isn't recorded, so it can't be
+  sorted.
 - **Two sinks in one bathroom** that run the same usually stay one fixture ("Primary Bath Faucet"). Flowprint can only
   split them if they run differently or have a sensor each.
 - **Appliance fills** are found when a machine's running sensor says so. Flowprint's review says "most of its uses

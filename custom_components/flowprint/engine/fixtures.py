@@ -67,6 +67,11 @@ AFTER_SHOWER_MAX_S = 180.0  # a use this long or shorter
 # A use as long as a shower whose humidity rose in one room only is credited to that room: humidity rises for a shower
 # there and nowhere else.
 SHOWER_MIN_S = 180.0
+# (0.2.34) Such a use is that room's kept shower or bath when it is within this many spreads of one's shape, though
+# outside JOIN: a shower is run hotter, longer or lower some days, and a busy faucet's looser shape elsewhere would
+# otherwise take it. On one house, 3 of a daughter's showers (14-24 minutes, at 0.9-1.7 gal/min, humidity rising only
+# in her bathroom) were 3.2-4.0 spreads from her shower and went to another bathroom's faucet, or to none.
+HUMID_JOIN = 5.0
 # Otherwise a use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
 # house's uses (lift of 1 or more), the hints' room when it's one, else the most typical.
 # A fixture's uses come from several rooms when at least two each hold this share (and MIN_ROOM_USES): split by room.
@@ -814,8 +819,33 @@ class Book:
         for key in self.meters:
             if rec.context.get(key) == "on" and (fid := self._meter_fix(key)) and any(f.id == fid for f in fixtures):
                 return fid
+        if humid := self._humid_shower(rec, fixtures):
+            return humid
         fits = self._fits(rec, fixtures, profiles)
         return fits[0] if fits else None
+
+    def _humid_shower(self, rec: Record, fixtures) -> str | None:
+        """The kept shower or bath of the one room whose humidity rose for a use as long as a shower, when the use is
+        near its shape (HUMID_JOIN): humidity rises for a shower there and nowhere else."""
+        humid = _rooms(rec, HUMID)
+        if len(humid) != 1 or rec.duration < SHOWER_MIN_S:
+            return None
+        pre = next(iter(humid)).casefold() + " "
+        near = [(f.distance(rec.point), f.id) for f in fixtures if f.confirmed and not f.ignored
+                and f.kind in ("shower", "bath") and f.name.casefold().startswith(pre)]
+        near = [x for x in near if x[0] <= HUMID_JOIN]
+        return min(near)[1] if near else None
+
+    def settle_humid(self, rec: Record) -> bool:
+        """(0.2.34) A shower, known once its room's humidity rose: the use is that room's shower or bath (unless a
+        person put it somewhere, or a meter or a fill says whose it is). True if it moved."""
+        if rec.pinned or self._fill_fixture(rec) is not None or any(rec.context.get(k) == "on" for k in self.meters):
+            return False
+        fid = self._humid_shower(rec, list(self.fixtures.values()))
+        if fid is None or rec.fixture == fid:
+            return False
+        rec.fixture = fid
+        return True
 
     def meter_fixture(self, key: str) -> str | None:
         """The kept appliance a meter is: the one with the most uses it claimed (METER_MIN_USES or more)."""

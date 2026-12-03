@@ -142,12 +142,19 @@ def test_a_value_holds_until_the_next():
     assert per_second(pts, 0.0, 5.0) == [1.0, 1.0, 1.0, 2.0, 2.0]
 
 
-def test_unavailable_ends_a_run_as_lost():
+def test_a_meter_dropping_off_its_wifi_is_a_gap_not_the_water_stopping():
+    """The house, 2026-12-02: a Wi-Fi update took the Droplet off for 55 s in a shower, which ended there as lost and
+    went in pieces to two faucets. Back within LOST_S, the run goes on as it was; longer, it ends as lost."""
     sp = Splitter()
     assert sp.feed(Reading(0.0, 5.0)) is None
-    run = sp.feed(Reading(60.0, None))
-    assert run is not None and run.lost and run.end == 60.0
-    assert not sp.running
+    assert sp.feed(Reading(60.0, None)) is None and sp.running
+    assert sp.feed(Reading(115.0, 5.0)) is None
+    run = sp.feed(Reading(300.0, 0.0))
+    assert run is not None and not run.lost and run.end == 300.0 and round(run.volume, 1) == 25.0
+    assert sp.feed(Reading(400.0, 5.0)) is None
+    sp.feed(Reading(460.0, None))
+    run = sp.feed(Reading(400.0 + LOST_S + 200.0, 5.0))
+    assert run is not None and run.lost and run.end == 400.0 + LOST_S
 
 
 def test_a_sensor_silent_too_long_ends_the_run_as_lost():
