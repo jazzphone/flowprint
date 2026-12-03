@@ -6,7 +6,7 @@ import datetime as dt
 import random
 
 from flowprint_engine import GPM, Book, Use
-from flowprint_engine.checks import self_check
+from flowprint_engine.checks import moved_share, self_check
 from flowprint_engine.fixtures import Part
 
 T0 = 946684800.0  # 2000-01-01 00:00 UTC
@@ -133,3 +133,18 @@ def test_a_sprawling_fixture_a_restless_regroup_and_loose_water_are_worth_a_look
     for u in uses(20, 9.0, 600, 9, at=10**6 - 86400 * 2):  # (a hose: no kept fixture)
         book.add(u, {})
     assert ("unsorted", "watch") in checks(book)
+
+
+def test_a_leaks_top_ups_leaving_for_top_ups_are_not_a_restless_regroup():
+    """The house, 2026-12-02: the night marked a day's 150 top-ups, and they read as 25% of the uses moved."""
+    book = house()
+    faucet = fixture(book, "Kitchen Faucet")
+    before = {r.id: r.fixture for r in book.records}
+    mine = book.uses_of(faucet.id)
+    for r in mine[:20]:  # (the night's marking: a leak's top-ups, no fixture's)
+        r.context["refill"] = "on"
+        r.fixture = None
+    assert moved_share(book, before) == 0
+    mine[20].fixture = None  # (one the regroup itself moved)
+    assert moved_share(book, before) == 1 / len(before)
+    assert moved_share(book, {}) is None

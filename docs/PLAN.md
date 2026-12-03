@@ -411,6 +411,9 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   unfiled: they make one candidate of their own, **Top-ups**, never a faucet's, so an ice maker the alert caught can
   still be kept as Small use, which quiets it (a kept appliance, small use or other made mostly of top-ups may hold
   them). Its review is never sure: a toilet's top-ups kept as Small use would quiet the alert too.
+- **0.2.33.** The night's marking moved a day's 150 top-ups into Top-ups, and Health read it as a restless regroup (25%
+  of the last days' uses moved). A leak's top-ups no longer count toward the unstable check (`checks.moved_share`),
+  which the nightly run and `tools/check_book.py` now share.
 
 ## Testing
 

@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine_path  # noqa: F401
 from flowprint_engine import Book
-from flowprint_engine.checks import DAYS, self_check
+from flowprint_engine.checks import DAYS, moved_share, self_check
 from flowprint_engine.hints import METER_UNITS, Timeline, meter_claims
 
 
@@ -74,7 +74,7 @@ def check(folder: Path) -> list:
     end = max(r.end for r in book.records)
     recent = {r.id: r.fixture for r in book.records if r.start >= end - DAYS * 86400}
     book.regroup()
-    moved = sum(1 for r in book.records if r.id in recent and recent[r.id] != r.fixture) / max(len(recent), 1)
+    moved = moved_share(book, recent)
     book.regroup()  # (a second night: what the first settled stays settled)
     return self_check(book, end, meter_days=days, moved_share=moved, timezone=tz)
 

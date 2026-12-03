@@ -91,7 +91,7 @@ from .engine import (
     WaterHeaterHint,
 )
 from .engine.checks import DAYS as CHECK_DAYS
-from .engine.checks import Finding, self_check
+from .engine.checks import Finding, moved_share, self_check
 from .engine.fixtures import Part
 from .engine.hints import (
     FAN_AFTER_S,
@@ -764,8 +764,7 @@ class Flowprint:
         if marked := mark_refills(self.book, self.settings):  # (a leak's top-ups, an alert lost to a restart's too)
             _LOGGER.info("Flowprint marked %d uses as a leaking toilet's top-ups", marked)
         self.regroup()
-        moved = sum(1 for r in self.book.records if r.id in recent and recent[r.id] != r.fixture)
-        found = self.check(moved / len(recent) if recent else None)
+        found = self.check(moved_share(self.book, recent))
         self.retune(found)
 
     def retune(self, found: list[Finding]) -> list[Tuned]:

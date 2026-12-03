@@ -13,7 +13,7 @@ said so that night.
   - room: a toilet, shower or bath is kept only in a room said to have one; and a fixture named for a room with no
     toilet holds few uses shaped like a flush (FLUSH_SHARE).
   - sprawl: no fixture has grown more than MAX_PARTS parts.
-  - unstable: tonight's regroup moved few of the last days' uses (UNSTABLE_SHARE).
+  - unstable: tonight's regroup moved few of the last days' uses (UNSTABLE_SHARE; a leak's top-ups don't count).
   - unsorted: little of the last days' water is in no kept fixture (UNSORTED_SHARE).
 
 The same checks run in the tests (tests/test_checks.py), and on a house's own book kept on disk (tools/check_book.py,
@@ -54,6 +54,16 @@ class Finding:
 
 def _gal(liters: float) -> str:
     return f"{liters / GPM:.1f} gal"
+
+
+def moved_share(book: Book, before: dict[str, str | None]) -> float | None:
+    """The share of the uses in `before` (each use's fixture before tonight's regroup) in another fixture now. A leak's
+    top-ups leaving for Top-ups (marked that night, engine.leaks) are the leak check's doing, not a restless regroup's:
+    on one house (2026-12-02) a day's 150 of them read as 25% moved."""
+    if not before:
+        return None
+    return sum(1 for r in book.records if r.id in before and before[r.id] != r.fixture
+               and not r.context.get(REFILL)) / len(before)
 
 
 def self_check(book: Book, now: float, *, meter_days: dict[str, dict[str, float]] | None = None,
