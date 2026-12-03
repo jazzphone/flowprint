@@ -7,8 +7,11 @@ uses. docs/PLAN.md, step 1, says why each part is the way it is.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import combinations, pairwise
+from typing import NamedTuple
 
 from .samples import LOST_S, Reading, per_second, spread
 
@@ -32,16 +35,64 @@ MIN_STRETCH_S = 3
 # Changes of one sign closer than this (s) are one change ramped over a few seconds.
 RAMP_JOIN_S = 16
 
-# --- pairing --------------------------------------------------------------------------------------------------------
-# A fall closes an open use when their flows are within this share of each other.
-MATCH = 0.35
-# A rise smaller than this (L/min) while a use runs is that use turned up, not another starting.
-TURN_UP = 1.2
-# A fall that matched an open use but leaves water flowing for HOLD_S (s) or more, with no other use open to hold it,
-# turned that use down rather than off when the flow left is this much of the use's own or more (a shower from 4.0
-# gal/min to 1.4: 35%).
+# --- explaining a run (0.2.35) ---------------------------------------------------------------------------------------
+# A run is explained as a whole: every way its changes could be uses opening, turned up or down and closing is a
+# decomposition, each scored by what it asks to believe (in nats: the less, the likelier), and the best is kept. With
+# one meter, a fixture turned up and another opened look the same when they happen; only the rest of the run tells
+# them apart. A beam search keeps the BEAM likeliest ways so far at each change. The costs were set on one house's
+# 18 days (tools/split_replay.py): fitted to the uses its hints and levels made plain, kept back a part to check
+# them, and chosen where moving any of them by 15% still finds nearly all.
+BEAM = 48
+# A run of more changes than this (hours of water coming and going) keeps a third as many: it is split in Home
+# Assistant's event loop.
+LONG_RUN = 120
+# Each use (parsimony: fewer, longer uses unless the levels or the shapes say otherwise).
+NEW_USE = 7.0
+# A use's shape, when the house has kept fixtures: how unlike them it is (Book.shape_cost), at most what a use as far
+# as this (fingerprint spreads) from every one costs.
+SHAPE_CAP = 3.5
+# A use's shape before the house has kept any fixture: what a use's shape costs in a house that has (the median
+# over one house's two weeks), so a turn and a new use weigh the same either way.
+NO_SHAPE = 1.6
+# A use turned up or down: in its first ADJ_EARLY_S (a shower being set: hard, then down to a third) or later, and
+# more the more it changed (per unit of the log of its new flow over its old).
+ADJ_EARLY_S = 45
+ADJ_EARLY = 2.8
+ADJ_K_EARLY = 5.0
+ADJ_LATE = 6.0
+ADJ_K = 8.0
+# Turns back the other way, part of the way, within SWING_S of a use's last turn (or its opening) are that turn
+# overshooting (a valve opened past where it is left, the meter's own swing): a shower turned up from 0.93 gal/min
+# to 1.43 reads 2.36 first, then eases down over a minute. The turn is weighed by where it settles.
+SWING_S = 45
+SWING_SHARE = 0.55  # (back further, it was no overshoot: something else came and went)
+ADJ_SWING = 0.1
+# A fall that closes uses whose flows don't quite add up to it: the miss, against the meter's noise (this share of the
+# larger, or of the uses left open if less -- they take up the miss -- and this much L/min). More than MATCH of the
+# larger is no close at all.
+RES_REL = 0.06
+RES_MIN = 0.2
+MATCH = 0.4
+# A fall that closes uses while others run, and doesn't match what it closed: the others take up the miss, as the
+# meter's noise or as a turn that came with the close, no more than REST_SHARE of the larger. Their water easing
+# back up as the pressure returns costs COINCIDE; turned down at that moment, a turn like any other.
+COINCIDE = 0.45
+REST_SHARE = 0.45
+# Each use more that one fall closes (two valves closed in the same few seconds).
+CLOSE_MORE = 0.6
+# A close that leaves water flowing for HOLD_S (s) or more with no use open to hold it, this share of the largest it
+# closed or more, is no close: the use was turned down (a shower from 4.0 gal/min to 1.4: 35%). Less is the meter's
+# slow fade after a close, or a trickle it goes on reading after a sink closes (0.1 of its 0.65 gal/min).
 KEEP_SHARE = 0.25
 HOLD_S = 20
+# Water flowing that no open use holds, beyond the meter's smallest step: each liter of it.
+UNHELD = 0.6
+# No way through a change: everything open closes there, at this cost.
+STUCK = 25.0
+
+# How unlike the fixtures the house kept a use of this flow (L/min) and duration (s) is, in nats (Book.shape_cost); None
+# when it kept none.
+Shapes = Callable[[float, float], "float | None"]
 
 
 @dataclass(slots=True)
@@ -85,7 +136,8 @@ class Live:
 class Splitter:
     """Readings in as the sensor reports them; a finished run out when the flow reaches zero."""
 
-    def __init__(self) -> None:
+    def __init__(self, shapes: Shapes | None = None) -> None:
+        self.shapes = shapes  # the house's kept fixtures, as split weighs a use's shape
         self._readings: list[Reading] = []
         self._before: Reading | None = None  # the reading before the run, for spreading its first report
         self._seen = 0.0  # the sensor last reported (a change or the same value again)
@@ -139,7 +191,7 @@ class Splitter:
             return None
         last = self._readings[-1]
         readings, self._readings = self._readings, []
-        run = split(readings, t, lost=False)
+        run = split(readings, t, lost=False, shapes=self.shapes)
         if last.flow and last.flow > 0:
             self._readings = [Reading(t, last.flow)]
         self._before = None
@@ -154,11 +206,13 @@ class Splitter:
         self._before = Reading(end, 0.0)
         if not readings:
             return None
-        return split(readings, end, lost=lost)
+        return split(readings, end, lost=lost, shapes=self.shapes)
 
 
-def split(readings: list[Reading], end: float, lost: bool = False, before: Reading | None = None) -> Run:
-    """One run's readings (the first non-zero to the zero that ends it, if any) as uses."""
+def split(readings: list[Reading], end: float, lost: bool = False, before: Reading | None = None,
+          shapes: Shapes | None = None) -> Run:
+    """One run's readings (the first non-zero to the zero that ends it, if any) as uses; shapes, the house's kept
+    fixtures, when it has any."""
     pts = list(spread(([before] if before else []) + readings))
     if before:
         pts = pts[1:]
@@ -171,7 +225,7 @@ def split(readings: list[Reading], end: float, lost: bool = False, before: Readi
     stretches = _stretches(y)
     # No stretch as high as a step: too small to split, one use as the meter drew it.
     if max(m for _, _, m in stretches) >= MIN_STEP:
-        run.uses = _pair(_changes(stretches, len(y)), x, y, start)
+        run.uses = _explain(_changes(stretches, len(y)), x, y, start, shapes)
     if not run.uses:
         run.uses = [Use(start=start, end=end, flow=max(x), peak=max(x), volume=run.volume, small=True)]
     return run
@@ -261,19 +315,209 @@ def _changes(stretches: list[tuple[int, int, float]], n: int) -> list[tuple[int,
         raw.append((b, m2 - m))
     raw.append((n, -stretches[-1][2]))
     # A joined rise is at its first part (when the water started); a joined fall at its biggest (the valve closing,
-    # not the flow's wobble before it).
+    # not the flow's wobble before it). (0.2.35) Later, a rise still joins while each part comes within RAMP_JOIN_S of
+    # the one before and is no more than half the rise so far: the meter ramping up to a slow-opened shower over half
+    # a minute (0.19, 0.41, 0.57, 0.75, 0.93 gal/min), not a second flush 17 s after the first.
     out: list[tuple[int, float, float]] = []  # (second, change, biggest part)
+    last = 0  # the last part's second
     for at, d in raw:
         if abs(d) < 1e-9:
             continue
-        if out and (out[-1][1] > 0) == (d > 0) and at - out[-1][0] < RAMP_JOIN_S and at != n:
+        ramp = d > 0 and out and at - last < RAMP_JOIN_S and d <= out[-1][1] / 2
+        if out and (out[-1][1] > 0) == (d > 0) and (at - out[-1][0] < RAMP_JOIN_S or ramp) and at != n:
             pat, pd, big = out[-1]
             if d < 0 and abs(d) > big:
                 pat, big = at, abs(d)
             out[-1] = (pat, pd + d, big)
         else:
             out.append((at, d, abs(d)))
+        last = at
     return [(at, d) for at, d, _ in out]
+
+
+class _U(NamedTuple):
+    """A use while a run is explained: when it opened, its flow from each change on, whether it was turned, and its
+    last turn (its opening, the first): when, by how much, and how far it has swung back since."""
+
+    start: int
+    levels: tuple[tuple[int, float], ...]
+    adjusted: bool = False
+    turn_at: int = 0
+    turn: float = 0.0
+    swung: float = 0.0
+    turn_from: float = 0.0  # its flow before its last turn (0: its opening)
+    turn_k: float = 0.0  # what each unit of that turn cost (ADJ_K_EARLY or ADJ_K)
+
+    @property
+    def level(self) -> float:
+        return self.levels[-1][1]
+
+    def swing(self, at: int, level: float) -> bool:
+        """A turn back the other way within SWING_S of the last, by no more than SWING_SHARE of it all told: that turn
+        overshooting."""
+        back = self.swung + level - self.level
+        return at - self.turn_at <= SWING_S and back * self.turn < 0 and abs(back) <= SWING_SHARE * abs(self.turn)
+
+    def to(self, at: int, level: float, adjusted: bool = True) -> _U:
+        levels = (*self.levels, (at, level))
+        if not adjusted:
+            return self._replace(levels=levels)
+        if self.swing(at, level):
+            return self._replace(levels=levels, adjusted=True, swung=self.swung + level - self.level)
+        return self._replace(levels=levels, adjusted=True, turn_at=at, turn=level - self.level, swung=0.0,
+                             turn_from=self.level,
+                             turn_k=ADJ_K_EARLY if at - self.start <= ADJ_EARLY_S and level < self.level else ADJ_K)
+
+
+class _Way(NamedTuple):
+    """One way to explain a run so far: what it asks to believe, the uses open and the uses closed (and when)."""
+
+    cost: float
+    open: tuple[_U, ...]
+    done: tuple[tuple[_U, int], ...]
+
+
+def _explain(changes: list[tuple[int, float]], x: list[float], y: list[float], t0: float,
+             shapes: Shapes | None) -> list[Use]:
+    """The run's uses: of the ways its changes could be uses opening, turning and closing, the likeliest."""
+    n = len(x)
+    shape_memo: dict[tuple[int, int, float], float] = {}
+
+    def shape(u: _U, end: int) -> float:
+        if shapes is None or end <= u.start:
+            return NO_SHAPE
+        flow = _mean(u, end)
+        key = (u.start, end, round(flow, 2))
+        if key not in shape_memo:
+            c = shapes(flow, end - u.start)
+            shape_memo[key] = NO_SHAPE if c is None else min(max(c, 0.0), SHAPE_CAP ** 2 / 2)
+        return shape_memo[key]
+
+    ways = [_Way(0.0, (), ())]
+    width = BEAM if len(changes) <= LONG_RUN else BEAM // 3
+    flowing = 0.0
+    for k, (at, d) in enumerate(changes):
+        flowing += d
+        held = (changes[k + 1][0] if k + 1 < len(changes) else n) - at
+        best: dict[tuple, _Way] = {}
+        for way in ways:
+            for nxt in _moves(way, at, d, n, flowing, held, shape):
+                unheld = flowing - sum(u.level for u in nxt.open) - MIN_STEP  # (no use holds it till the next change)
+                if unheld > 0 and at < n:
+                    nxt = nxt._replace(cost=nxt.cost + UNHELD * unheld * held / 60)
+                key = tuple(sorted((u.start, round(u.level, 1)) for u in nxt.open))
+                if key not in best or nxt.cost < best[key].cost:
+                    best[key] = nxt
+        ways = sorted(best.values(), key=lambda w: w.cost)[:width]
+    ends = [(w.cost + sum(shape(u, n) for u in w.open) + CLOSE_MORE * max(len(w.open) - 1, 0),
+             (*w.done, *((u, n) for u in w.open))) for w in ways]
+    _, done = min(ends, key=lambda e: e[0])
+    uses = sorted(((u, end) for u, end in done if end > u.start), key=lambda ue: ue[0].start)
+    if not uses:
+        return []
+    opens = [_Open(start=u.start, level=u.level, levels=list(u.levels), adjusted=u.adjusted, end=end)
+             for u, end in uses]
+    return _uses(opens, x, y, t0)
+
+
+def _moves(way: _Way, at: int, d: float, n: int, flowing: float, held: int, shape) -> list[_Way]:
+    """Each way a change could go from here: a rise opens a use or turns one up; a fall turns one down, or closes one
+    or more (the rest of the water, if any, turning another down or up)."""
+    cost, open_, done = way
+    if d > 0:
+        if at >= n:
+            return [way]
+        out = [_Way(cost + NEW_USE, (*open_, _U(at, ((at, d),), turn_at=at, turn=d)), done)]
+        for i, u in enumerate(open_):
+            out.append(_Way(cost + _adjust(u, at, u.level + d), _swap(open_, i, u.to(at, u.level + d)), done))
+        return out
+    if not open_:
+        return [way]
+    fall = -d
+    if at >= n or flowing <= MIN_STEP:  # the run's end (or the water all but stopped) closes everything still open
+        return [_Way(cost + sum(shape(u, at) for u in open_) + CLOSE_MORE * (len(open_) - 1), (),
+                     (*done, *((u, at) for u in open_)))]
+    unheld = max(flowing + fall - sum(u.level for u in open_), 0.0)  # water flowing that no open use held: a close's
+    # fall may take it with it (a flush's fading tail)
+    out = []
+    for i, u in enumerate(open_):  # turned down
+        if u.level - fall > MIN_STEP:
+            out.append(_Way(cost + _adjust(u, at, u.level - fall), _swap(open_, i, u.to(at, u.level - fall)), done))
+    for size in range(1, min(3, len(open_)) + 1):  # closed, one or more
+        for idx in combinations(range(len(open_)), size):
+            shut = [open_[i] for i in idx]
+            rest = tuple(u for i, u in enumerate(open_) if i not in idx)
+            level = sum(u.level for u in shut)
+            miss = fall - level
+            if miss > 0:
+                miss -= min(miss, unheld)
+            c = cost + sum(shape(u, at) for u in shut) + CLOSE_MORE * (size - 1)
+            closed = (*done, *((u, at) for u in shut))
+            if not rest:
+                if abs(miss) > MATCH * max(level, fall):
+                    continue
+                # (water left with nothing to hold it: turned down, not closed; what flowed unheld before isn't this
+                # close's to answer for)
+                if held >= HOLD_S and flowing - unheld >= max(MIN_STEP, KEEP_SHARE * max(u.level for u in shut)):
+                    continue
+                out.append(_Way(c + _miss(miss, max(level, fall)), rest, closed))
+                continue
+            if abs(miss) > REST_SHARE * max(level, fall):
+                continue
+            # the uses left open take up the miss: all of them in proportion, or (when more than one) any one
+            total = sum(u.level for u in rest)
+            if total - miss > MIN_STEP:
+                youngest = max(rest, key=lambda u: u.start)
+                out.append(_Way(c + _absorb(miss, total, youngest, at), _spread(rest, at, miss), closed))
+            if len(rest) > 1:
+                for j, v in enumerate(rest):
+                    if v.level - miss > MIN_STEP:
+                        out.append(_Way(c + _absorb(miss, v.level, v, at),
+                                        _swap(rest, j, v.to(at, v.level - miss, False)), closed))
+    if not out:  # (nothing fits: everything open closes here)
+        out.append(_Way(cost + STUCK + sum(shape(u, at) for u in open_), (), (*done, *((u, at) for u in open_))))
+    return out
+
+
+def _adjust(u: _U, at: int, level: float) -> float:
+    if u.swing(at, level):
+        if u.turn_from > 0:  # (a turn is weighed by where it settles: the overshoot back costs only the swing)
+            return ADJ_SWING + u.turn_k * (abs(math.log(level / u.turn_from)) - abs(math.log(u.level / u.turn_from)))
+        return ADJ_SWING + ADJ_K * abs(math.log(level / u.level))
+    if at - u.start <= ADJ_EARLY_S:  # (turned up, it weighs as any turn: a flush opened beside a just-opened use)
+        return ADJ_EARLY + (ADJ_K_EARLY if level < u.level else ADJ_K) * abs(math.log(level / u.level))
+    return ADJ_LATE + ADJ_K * abs(math.log(level / u.level))
+
+
+def _miss(miss: float, scale: float) -> float:
+    return (miss / (RES_REL * scale + RES_MIN)) ** 2 / 2
+
+
+def _absorb(miss: float, level: float, u: _U, at: int) -> float:
+    """Uses left open at this level taking up a close's miss: the meter's noise, or a turn that came with the close --
+    up, the others' water easing back as the pressure returns; down, someone turning one down as they shut another,
+    a turn like any other (u: the use it would be)."""
+    base = COINCIDE if miss < 0 else ADJ_EARLY if at - u.start <= ADJ_EARLY_S else ADJ_LATE
+    return min(_miss(miss, level), base + ADJ_K * abs(math.log((level - miss) / level)))
+
+
+def _spread(rest: tuple[_U, ...], at: int, miss: float) -> tuple[_U, ...]:
+    """The uses still open, their flows taking up a close's miss in proportion."""
+    if abs(miss) < 1e-9:
+        return rest
+    k = (sum(u.level for u in rest) - miss) / sum(u.level for u in rest)
+    return tuple(u.to(at, u.level * k, False) for u in rest)
+
+
+def _swap(open_: tuple[_U, ...], i: int, u: _U) -> tuple[_U, ...]:
+    return (*open_[:i], u, *open_[i + 1:])
+
+
+def _mean(u: _U, end: int) -> float:
+    total = 0.0
+    for (a, level), (b, _) in pairwise((*u.levels, (end, 0.0))):
+        total += level * (min(b, end) - a)
+    return total / (end - u.start)
 
 
 @dataclass(slots=True)
@@ -283,80 +527,6 @@ class _Open:
     levels: list[tuple[int, float]]  # (from second, level)
     adjusted: bool = False
     end: int | None = None
-
-
-def _pair(changes: list[tuple[int, float]], x: list[float], y: list[float], t0: float) -> list[Use]:
-    n = len(x)
-    open_: list[_Open] = []
-    done: list[_Open] = []
-    flowing = 0.0  # the level after each change: the changes so far, added up
-    for at, d in changes:
-        flowing += d
-        if d > 0:
-            if at >= n:
-                continue
-            if open_ and d < TURN_UP:
-                top = open_[-1]
-                top.level += d
-                top.levels.append((at, top.level))
-                top.adjusted = True
-            else:
-                open_.append(_Open(start=at, level=d, levels=[(at, d)]))
-            continue
-        fall = -d
-        while fall > 1e-9 and open_:
-            if at >= n:  # the run's end closes everything still open
-                for u in open_:
-                    u.end = n
-                done += open_
-                open_ = []
-                break
-            best = min(open_, key=lambda u: abs(u.level - fall) / max(u.level, fall))
-            if abs(best.level - fall) <= MATCH * max(best.level, fall):
-                best.end = at
-                open_.remove(best)
-                done.append(best)
-                fall = 0.0
-            elif fall < best.level:  # smaller than any open use: the latest one turned down
-                top = open_[-1]
-                if fall >= top.level - MIN_STEP:  # turned down to nothing: closed
-                    top.end = at
-                    open_.pop()
-                    done.append(top)
-                    fall -= top.level
-                    continue
-                top.level -= fall
-                top.levels.append((at, top.level))
-                top.adjusted = True
-                fall = 0.0
-            else:  # larger than any one: the latest closes, and the rest of the fall goes on
-                top = open_.pop()
-                top.end = at
-                done.append(top)
-                fall -= top.level
-        # Water still flows that no open use accounts for: the use this fall closed was turned down, not off (a shower
-        # started hard and turned down by about its own flow; house, 2026-12-01: 4.0 gal/min to 1.4). Closing it left
-        # nine minutes of water with no use to hold it.
-        # (Not a smaller flow left: the meter's slow fade after a close, or a trickle it goes on reading after a sink
-        # closes, 0.1 of its 0.65 gal/min.)
-        rest = flowing - sum(u.level for u in open_)
-        held = next((a for a, _ in changes if a > at), n) - at
-        if (at < n and done and done[-1].end == at and held >= HOLD_S
-                and rest >= max(MIN_STEP, KEEP_SHARE * done[-1].level)):
-            top = done.pop()
-            top.end = None
-            top.level = rest
-            top.levels.append((at, rest))
-            top.adjusted = True
-            open_.append(top)
-    for u in open_:
-        u.end = n
-        done.append(u)
-    done = [u for u in done if u.end is not None and u.end > u.start]
-    if not done:
-        return []
-    done.sort(key=lambda u: u.start)
-    return _uses(done, x, y, t0)
 
 
 def _level_at(u: _Open, i: int) -> float:

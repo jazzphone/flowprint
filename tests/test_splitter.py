@@ -96,6 +96,61 @@ def test_a_flush_during_a_shower_closes_the_flush_not_the_shower():
     assert abs(flush.duration - 30) <= 4 and near(flush.flow, 11.0)
 
 
+def test_a_sink_during_a_shower_is_its_own_use_not_the_shower_turned_up():
+    shower, sink = by_start(one_run([(0, 600, 5.4), (300, 420, 2.65)], noise=0.03))
+    assert abs(shower.duration - 600) <= 8 and near(shower.flow, 5.4) and not shower.adjusted
+    assert abs(sink.duration - 120) <= 6 and near(sink.flow, 2.65, 0.15)
+
+
+# --- a run explained as a whole (0.2.35) -----------------------------------------------------------------------------
+# (Drawn with the Droplet's own steadiness, about 0.03 L/min: noisier, the meter's settling ramp goes unseen.)
+
+# The house, 2026-12-02, 18:48-19:13, drawn again: a daughter's shower opened at 0.93 gal/min and turned up at 70 s to
+# 1.43 (the meter reading 2.36 first and easing down over a minute), toilet work (a refill, then test flushes on top)
+# while it ran, and a sink near its end, the shower turned down as the sink closed. The pairing rise by rise had made
+# the turn-up a second use, closed it with the toilet's swing, and left the shower 19 of its 33 gal: layers of 0.56
+# and 0.76 gal/min went to faucets.
+EVENING = [
+    (0, 1420, 3.5), (70, 1345, 1.9), (70, 82, 2.5), (82, 126, 0.8), (1345, 1420, 0.4),  # the shower
+    (450, 612, 2.9), (488, 612, 8.4), (488, 504, 1.7),  # toilet work
+    (1225, 1345, 2.65),  # a sink
+]
+
+
+def test_a_shower_turned_up_while_other_water_comes_and_goes_is_one_use():
+    """(When the sink closes the flow falls by more than the sink's own: one of the two turned as the other stopped.
+    The meter can't say which; the shower may end there, the sink's water easing up as pressure does.)"""
+    run = one_run(EVENING, noise=0.03)
+    shower = max(run.uses, key=lambda u: u.volume)
+    wanted = sum((b - a) * f for a, b, f in EVENING[:5]) / 60
+    assert abs(shower.start - run.start) <= 4 and min(abs(shower.duration - 1420), abs(shower.duration - 1345)) <= 10
+    assert near(shower.volume, wanted, 0.08) and shower.adjusted
+    rest = [u for u in run.uses if u is not shower]
+    toilet = [u for u in rest if 440 <= u.start - run.start <= 500]
+    sink = [u for u in rest if abs(u.start - run.start - 1225) <= 6]
+    assert toilet and max(u.end for u in toilet) - run.start == pytest.approx(612, abs=10)
+    assert near(sum(u.volume for u in toilet), sum((b - a) * f for a, b, f in EVENING[5:8]) / 60, 0.15)
+    assert len(sink) == 1 and min(abs(sink[0].duration - 120), abs(sink[0].duration - 195)) <= 10
+    assert len(run.uses) <= 4  # (the toilet work as one use or two; nothing else)
+
+
+def test_two_showers_and_a_flush_at_once_are_three_uses():
+    """The house, 2026-11-19: a shower, a flush, and a second shower opened under the flush; the first shower's close
+    lets the second's flow ease up (its pressure back)."""
+    run = one_run([(0, 219, 9.2), (68, 103, 9.5), (91, 219, 3.8), (219, 540, 5.3)], noise=0.03)
+    a, flush, b = by_start(run)
+    assert abs(a.duration - 219) <= 8 and near(a.flow, 9.2)
+    assert abs(flush.duration - 35) <= 6
+    assert abs(b.start - run.start - 91) <= 6 and abs(b.end - run.start - 540) <= 8
+
+
+def test_a_shower_started_hard_and_turned_down_with_a_flush_on_top_is_two_uses():
+    """The house's upstairs shower, most mornings: on at 4.3 gal/min, down to 1.4 within a minute."""
+    shower, flush = by_start(one_run([(0, 34, 11.0), (0, 600, 5.3), (290, 320, 9.6)], noise=0.03))
+    assert abs(shower.duration - 600) <= 10 and shower.adjusted
+    assert abs(flush.duration - 30) <= 5 and near(flush.flow, 9.6)
+
+
 def test_the_meters_settling_toward_a_running_faucet_is_not_a_use():
     run = one_run([(0, 300, 3.0), (60, 90, 12.0)], noise=0.1)
     assert len(run.uses) == 2

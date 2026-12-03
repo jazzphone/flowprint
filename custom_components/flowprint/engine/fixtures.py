@@ -824,6 +824,20 @@ class Book:
         fits = self._fits(rec, fixtures, profiles)
         return fits[0] if fits else None
 
+    def shape_cost(self, flow: float, duration: float) -> float | None:
+        """(0.2.35) How unlike the fixtures the house kept a use of this flow (L/min) and duration (s) is, in nats: of
+        their parts, the least of half its squared distance in spreads plus how much wider the part is than the
+        narrowest (a part spread over every flow says little of any one use). None when the house kept none. The
+        splitter weighs the ways to explain a run by it."""
+        p = fingerprint(flow, duration)
+        least = None
+        for f in self.fixtures.values():
+            if f.confirmed and not f.ignored:
+                for part in f.parts:
+                    c = part.distance(p) ** 2 / 2 + math.log(part.spread[0] * part.spread[1] / MIN_SPREAD ** 2)
+                    least = c if least is None else min(least, c)
+        return least
+
     def _humid_shower(self, rec: Record, fixtures) -> str | None:
         """The kept shower or bath of the one room whose humidity rose for a use as long as a shower, when the use is
         near its shape (HUMID_JOIN): humidity rises for a shower there and nowhere else."""

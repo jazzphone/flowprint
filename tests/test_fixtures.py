@@ -218,3 +218,19 @@ def test_a_shower_its_bathroom_s_humidity_names_is_that_bathroom_s_though_run_lo
     sink_use = book.add(Use(start=start + 300, end=start + 500, flow=0.5 * GPM, peak=0.5 * GPM, volume=0.5 * GPM * 200 / 60),
                         {"room": "Hall Bath", "rooms": "Hall Bath", "humid": "Kid Bath"})
     assert sink_use.fixture == sink.id  # (the sink, while her humidity rose: nowhere near a shower's shape)
+
+
+def test_a_uses_shape_cost_is_low_near_a_kept_fixture_and_a_wide_part_says_less():
+    """(0.2.35) What the splitter weighs a run's ways by: near a kept fixture's narrow part a use is cheap; a part
+    spread over every flow (a faucet that gathered odd uses) says little of any one use; with nothing kept, nothing."""
+    book = house()
+    assert book.shape_cost(3.0 * GPM, 32) is None  # (none kept yet)
+    fx = by_kind(book)
+    book.confirm(fx["toilet"].id)
+    book.confirm(fx["faucet"].id)
+    flush, odd = book.shape_cost(3.0 * GPM, 32), book.shape_cost(0.4 * GPM, 1500)
+    assert flush < 1.0 < odd
+    wide = fx["faucet"].parts[0]
+    near_faucet = book.shape_cost(0.6 * GPM, 30)
+    wide.spread = (wide.spread[0] * 8, wide.spread[1] * 8)
+    assert book.shape_cost(0.6 * GPM, 30) > near_faucet + 3.0

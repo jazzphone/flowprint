@@ -349,7 +349,8 @@ page and run the review from its Settings. Flowprint works without it.
 
 The engine (`custom_components/flowprint/engine/`) is plain Python with no Home Assistant code. It:
 
-- splits the flow into uses at the moments valves open and close,
+- splits the flow into uses at the moments valves open and close, explaining each stretch of water as a whole (a
+  shower turned up is still one shower; a sink opened beside it is another use),
 - groups uses into fixtures by flow and duration, with room and appliance hints to tell look-alikes apart,
 - and runs the leak checks.
 

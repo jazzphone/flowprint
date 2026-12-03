@@ -432,6 +432,47 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     evening, 19 of its 33 gal stayed the shower's). The greedy pairing can't tell "turned up" from "another fixture";
     a run explained as a whole, by the fixtures' shapes, is the way to it.
 
+- **0.2.35.** **A run explained as a whole** (`splitter._explain`). The 12-02 evening's shower had been turned up at 70 s
+  (0.93 gal/min to 1.43, the meter reading 2.36 first and easing down over a minute) while a toilet's work and a sink
+  came and went; paired rise by rise, the turn-up was a second use, a fall of something else closed it, and layers of
+  0.56 and 0.76 gal/min went to faucets: the shower kept 19 of its 33 gal. With one meter, "turned up" and "another
+  fixture opened" look the same when they happen; only the rest of the run tells them apart. Now every way a run's
+  changes could be uses opening, turned up or down and closing is weighed, a beam search keeping the 48 likeliest at
+  each change, and the likeliest whole is kept. The meter's ramps are handled as before (`settle`, `_stretches`); a
+  rise ramped over half a minute is one rise (past RAMP_JOIN_S, each part within it of the last and no more than half
+  the rise so far: a meter's ramp, not a second flush 17 s after the first).
+  - **What a way asks to believe** (nats): each use (parsimony); each use's shape against the fixtures the house kept
+    (`Book.shape_cost`: half the squared distance from a part plus how much wider the part is than the narrowest --
+    a faucet part spread over every flow says little of any one use; capped; with none kept, the median); each turn
+    of a use, gentler in its first 45 s (a shower being set: the upstairs one most mornings starts at 4.3 gal/min and is
+    down to 1.4 within 35 s) and more the more it changed; a turn's overshoot easing part of the way back, weighed by
+    where it settles; a close whose fall misses what it closed (noise, or the uses left open taking it up -- their
+    water easing back up as the pressure returns is cheap, turned down at that moment is a turn like any other); two
+    closes at once; water no use holds, by the liter. The 0.2.31 rule stays: a close that leaves a quarter of the
+    largest use it closed flowing for 20 s with nothing to hold it is a turn-down.
+  - **How the costs were set** (`tools/split_replay.py`): the house's 18 days (11-15 to 12-02, 1,392 runs) split both
+    ways, each use placed against a copy of the house's book. In 30 runs the hints (bathroom fans and humidity) and the
+    levels made plain what happened -- 48 uses, each a start, an end and a flow; 34 to fit the costs on, 14 kept back
+    to check them. The costs were searched and chosen where moving any of them by 15% still finds nearly all.
+    Today's pairing found 31 of the 48 (19 of 34, 12 of 14); the new one 47 (33, 14) -- its one miss a flush with a
+    shower opened under its end that it reads as a flush and a shower. Long low layers under another use: 14 -> 1.
+    224 runs split differently; uses 1,975 -> 1,871. By fixture, against the book: the showers +79 gal, a bedroom
+    bathroom's faucet -57 (the layers it had been taking), unsorted -23, the toilets +34.
+  - **The 12-02 evening**: one 32 gal shower from 18:48:37, the toilet work (a refill and the flushes on top, ending
+    together), the sink. As the sink closed the meter read 1.03 where the shower had read 1.43: one of the two turned as
+    the other stopped. The meter can't say which; Flowprint takes the shower as stopping and the sink's water easing up
+    (as pressure does), so the shower ends 76 s early and the sink keeps 1.3 gal of it.
+  - **Sinks, the dispenser and toilets, by the kitchen's own sensors** (11-29 to 12-02: the sink camera zone's 114
+    pulses, and the kitchen radar's Kitchen Sink and Fridge spots as the book kept them at 81 and 29 uses' starts).
+    Uses starting while someone was at the sink that run past 5 minutes (a sink merged with other water): camera
+    4 -> 2, radar 7 -> 3; at the fridge 4 -> 1. The dispenser still isn't told apart: its uses look like the kitchen
+    faucet's, a matter for placing, not splitting. Uses landing on a kept toilet over the 18 days: 255 -> 268, 2 of the
+    old ones gone (one the same flush starting 12 s later, one 109 s at 3.4 gal/min the old pairing cut at 45 s).
+    (The radar's distances weren't recorded; the house's recorder keeps the kitchen's since 12-02.)
+  - Still open: a short bump in the middle of a long level (a sink for a minute during a shower, 35% of its flow) can
+    be missed by the stretches' binary segmentation, which looks for one cut at a time; a rise that opens two uses at
+    once (a faucet and a flush) is read as one.
+
 ## Testing
 
 - `tools/check_book.py local/<house>`: the self-check on a house's own book, regrouped with today's code.
@@ -440,6 +481,10 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   settling ramp. No real household's readings are committed.
 - `tests_ha/` runs the integration in Home Assistant's test harness (`pip install pytest-homeassistant-custom-component`,
   then `python -m pytest -c tests_ha/pytest.ini tests_ha`).
+- `tools/split_replay.py local/split-replay` splits a house's flow history with the splitter at a git ref and the
+  working tree's, places both against a copy of its book, and prints each day's uses, each fixture's water, the runs
+  they split differently and how many of the uses a person could tell (`truth.json`) each finds. House data stays in
+  `local/`.
 - `tools/replay.py` runs the engine over a Home Assistant history export (the REST API's
   `/api/history/period/...?minimal_response&no_attributes` or the recorder) and prints what it found. Real exports stay
   in `local/`, which git ignores.

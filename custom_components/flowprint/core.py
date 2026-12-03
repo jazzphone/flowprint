@@ -282,7 +282,7 @@ class Flowprint:
         self.book.meters = {h.entity_id for h in self.hints.meters}
         self.book.spot_fixtures = spot_fixtures(dict(opts))
         self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
-        self.splitter = Splitter()
+        self.splitter = Splitter(shapes=self._shape_cost)
         self.leaks = LeakWatch(self.book, self.settings)
         self.timelines: dict[str, Timeline] = {}
         self.last_use: Record | None = None
@@ -396,6 +396,11 @@ class Flowprint:
                 "meter_days": self.meter_days, "health": self.health, "tuning": self.tuning,
                 "caught_to": self._caught_to, "later_due": list(dict.fromkeys([*self._later_due, *self._hot_pending])),
                 "stopped_at": self._stopped_at}
+
+    def _shape_cost(self, flow: float, duration: float) -> float | None:
+        """(0.2.35) The splitter weighs a run's ways to be explained by the fixtures kept now (the book may be
+        replaced as the store loads)."""
+        return self.book.shape_cost(flow, duration)
 
     def save(self) -> None:
         self.store.async_delay_save(self._data, SAVE_DELAY_S)
@@ -975,7 +980,7 @@ class Flowprint:
             for st in states.get(eid, []):
                 if isinstance(st, State):
                     line.add(st.last_changed.timestamp(), st.state)
-        splitter, n = Splitter(), 0
+        splitter, n = Splitter(shapes=self._shape_cost), 0
         for st in states.get(self.flow_sensor, []):
             if not isinstance(st, State) or st.last_changed.timestamp() >= until:
                 continue
