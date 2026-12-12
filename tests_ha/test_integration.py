@@ -886,6 +886,61 @@ async def test_an_appliances_own_water_meter_is_found_and_claims_its_fills(hass:
     assert round(fp.meter_days["sensor.washer_water_consumption"][day] / GPM, 1) == round(fill.volume / GPM + 3.2, 1)
 
 
+async def test_a_newer_way_to_claim_claims_the_last_week_again_once(hass: HomeAssistant, hass_storage) -> None:
+    """0.2.38: after 0.2.37 changed what a meter may claim, the last week's uses are claimed again from the recorder's
+    readings of the washer's own meter -- its claims only, the uses' rooms as they were -- and once."""
+    from unittest.mock import patch
+
+    from homeassistant.core import State
+    from homeassistant.helpers import entity_registry as er
+
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=other.entry_id, identifiers={("test", "washer")}, name="Washer")
+    ents = er.async_get(hass)
+    ents.async_get_or_create("binary_sensor", "test", "washer_running", suggested_object_id="washer_running", device_id=dev.id)
+    ents.async_get_or_create("sensor", "test", "washer_water", suggested_object_id="washer_water_consumption", device_id=dev.id,
+                             original_device_class="water", unit_of_measurement="gal",
+                             capabilities={"state_class": "total_increasing"})
+    hass.states.async_set("sensor.washer_water_consumption", "10.0", {"unit_of_measurement": "gal"})
+    key = "sensor.washer_water_consumption"
+    stored = book_with(kept=False, rooms=("Hall Bath",))
+    recs = stored["data"]["book"]["records"]
+    fill, wrong = recs[10], recs[20]
+    wrong["context"][key] = "on"  # (claimed by the old rules; the meter's readings say it wasn't the washer's)
+    gal = fill["volume"] / GPM
+    when = lambda t: dt_util.utc_from_timestamp(t)  # noqa: E731
+    readings = [State(key, "10.0", last_changed=when(fill["start"] - 600)),
+                State(key, f"{10.0 + gal:.3f}", last_changed=when(fill["end"] + 300))]
+    asked = []
+
+    class Recorder:
+        async def async_add_executor_job(self, fn):
+            return fn()
+
+    def significant(hass_, start, end, ids, **kw):
+        asked.append(ids)
+        return {key: readings}
+
+    hass.config.components.add("recorder")
+    with patch("homeassistant.components.recorder.get_instance", return_value=Recorder()), \
+            patch("homeassistant.components.recorder.history.get_significant_states", significant), \
+            patch("custom_components.flowprint.core.Flowprint._reread_hints"):
+        entry = await setup(hass, hass_storage, stored, options={
+            "rooms": [], "appliances": [{"entity_id": "binary_sensor.washer_running", "name": "Washer"}],
+            "history_days": 0})
+        fp = entry.runtime_data
+        await hass.async_block_till_done()
+        assert asked == [[key]]  # (its meter's readings only)
+        by_id = {r.id: r for r in fp.book.records}
+        assert by_id[fill["id"]].context.get(key) == "on" and key not in by_id[wrong["id"]].context
+        assert by_id[fill["id"]].context.get("rooms") == "Hall Bath"  # (its rooms as they were)
+        assert fp._data()["claims_version"] == 2
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert asked.count([key]) == 1  # (once; the restart's catch-up reads the flow back, not this)
+
+
 async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: HomeAssistant, hass_storage) -> None:
     """0.2.18: a spot (the kitchen sink), its fixture, a camera's zone and a radar's distance."""
     hass.states.async_set("binary_sensor.sink_camera", "off")

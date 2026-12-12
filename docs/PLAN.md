@@ -505,6 +505,13 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     kept from it, 6 fills were in the primary shower (its air still), 2 at its toilet (people in other rooms). The primary shower's shape, rid of the
     fills, is narrower, so some short uses that fit it only through them go elsewhere (to the kitchen faucet, or a
     toilet candidate not kept); no use humidity put in a bathroom moved.
+- **0.2.38.** **The last week claimed again, once** (`Flowprint._reclaim`, `CLAIMS_VERSION`). 0.2.37 claims as water
+  comes; the days before it kept what the old rules did, and the self-check's meter problems would stay until they aged
+  out. At the first start with a newer CLAIMS_VERSION, the last RECLAIM_DAYS (7) of uses are claimed again from the
+  recorder's readings of each appliance's own meter, then regrouped and checked. Only the meters' readings are read:
+  a CONTEXT_VERSION change would read every hint sensor again for every use, and the recorder keeps about two weeks
+  where the book keeps more, so older uses would lose their rooms and air. Against the house's book (12-12): Laundry
+  0.95, 0.98, 0.94 of the meter on 12-09 to 12-11; no older use moves into or out of Laundry.
 
 ## Testing
 

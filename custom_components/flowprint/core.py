@@ -101,6 +101,7 @@ from .engine.hints import (
     HOT_LAG_S,
     HUMID_S,
     METER_UNITS,
+    METER_WINDOW_S,
     REFILL,
     MeterHint,
     SpotHint,
@@ -114,6 +115,10 @@ _LOGGER = logging.getLogger(__name__)
 # How Flowprint reads hints into a use's context; a new one rereads the kept uses once (0.2.14: the tank busy after a big
 # draw, the sink just after a shower; 0.2.31: a meter may claim a kept shower's use when its bathroom was empty).
 CONTEXT_VERSION = 5
+# (0.2.38) How the appliances' own meters claim uses (0.2.37's rules): a newer one claims the last RECLAIM_DAYS again, once,
+# from the recorder's readings -- only the meters', so the uses' other context (older than the recorder keeps) stays.
+CLAIMS_VERSION = 2
+RECLAIM_DAYS = 7
 
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
@@ -296,6 +301,7 @@ class Flowprint:
         self.last_use: Record | None = None
         self.history_done = False
         self._hints_read: dict | None = None
+        self._claims_read = CLAIMS_VERSION
         self.history_status = "waiting"
         self._unsubs: list[CALLBACK_TYPE] = []
         self._hot_pending: dict[str, CALLBACK_TYPE] = {}
@@ -347,6 +353,7 @@ class Flowprint:
         self._apply_refills()
         self.history_status = "done" if self.history_done else "waiting"
         self._hints_read = data.get("hints")  # the hints the uses' contexts were last read with
+        self._claims_read = data.get("claims_version", 1)  # how the meters' claims were last made (CLAIMS_VERSION)
         now = dt_util.utcnow().timestamp()
         for eid in self.hints.entity_ids:
             line = self.timelines.setdefault(eid, Timeline())
@@ -377,7 +384,10 @@ class Flowprint:
         elif self.history_done:
             self._hints_read = self._hints_mark()
         if not self.history_done:
+            self._claims_read = CLAIMS_VERSION  # (the history read claims with today's rules)
             self.entry.async_create_background_task(self.hass, self._read_history(now), "flowprint history")
+        elif self._claims_read < CLAIMS_VERSION and self.hints.meters and self.book.records:
+            self.entry.async_create_background_task(self.hass, self._reclaim(now), "flowprint meters")
         if catch_up:
             self.entry.async_create_background_task(self.hass, self._catch_up(now), "flowprint catch-up")
 
@@ -404,7 +414,7 @@ class Flowprint:
         return {"book": self.book.to_dict(), "history_done": self.history_done, "hints": self._hints_read,
                 "meter_days": self.meter_days, "health": self.health, "tuning": self.tuning,
                 "caught_to": self._caught_to, "later_due": list(dict.fromkeys([*self._later_due, *self._hot_pending])),
-                "stopped_at": self._stopped_at}
+                "stopped_at": self._stopped_at, "claims_version": self._claims_read}
 
     def _shape_cost(self, flow: float, duration: float) -> float | None:
         """(0.2.35) The splitter weighs a run's ways to be explained by the fixtures kept now (the book may be
@@ -1024,6 +1034,45 @@ class Flowprint:
         self._hints_read = self._hints_mark()
         _LOGGER.info("Flowprint read %d days of history: %d uses", days, n)
         self.regroup()
+
+    async def _reclaim(self, until: float) -> None:
+        """(0.2.38) Once, after the meters' rules changed: the last RECLAIM_DAYS' uses claimed again from the recorder's
+        readings of each appliance's own meter (only its: the uses' rooms and air stay as read), then regrouped and
+        checked, so the days the old rules lost are right now, not when they age out of the check."""
+        if "recorder" not in self.hass.config.components:
+            return
+        from homeassistant.components.recorder import get_instance, history
+
+        since = until - RECLAIM_DAYS * 86400
+        meters = [m.entity_id for m in self.hints.meters]
+        try:
+            states = await get_instance(self.hass).async_add_executor_job(
+                lambda: history.get_significant_states(
+                    self.hass, dt_util.utc_from_timestamp(since - METER_WINDOW_S), dt_util.utc_from_timestamp(until),
+                    meters, significant_changes_only=False, include_start_time_state=True,
+                )
+            )
+        except Exception:  # (they keep their claims; tried again at the next start)
+            _LOGGER.exception("Couldn't read the appliances' meters back; their uses keep what they had")
+            return
+        waiting = {*self._hot_pending, *self._later_due}
+        records = [r for r in self.book.records if since <= r.start < until and r.id not in waiting]
+        for meter in self.hints.meters:
+            line = Timeline()
+            for st in states.get(meter.entity_id, []):
+                if isinstance(st, State):
+                    line.add(st.last_changed.timestamp(), st.state)
+            if not line.times:
+                continue
+            for r in records:
+                if r.context.get(meter.entity_id) == "on":
+                    del r.context[meter.entity_id]
+            ids = meter_claims(records, line, meter.to_liters, self.book.not_claimable)
+            self.book.claimed(meter.entity_id, ids)
+            _LOGGER.info("%s claimed %d uses of the last %d days again", meter.entity_id, len(ids), RECLAIM_DAYS)
+        self._claims_read = CLAIMS_VERSION
+        self.regroup()
+        self.check()
 
     async def _reread_hints(self, until: float) -> None:
         """The room and appliance sensors or the water heater changed: read their history again for the uses kept,
