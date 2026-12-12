@@ -38,6 +38,7 @@ def load(folder: Path) -> tuple[Book, dict, str]:
     book.inventory = dict(opts.get("inventory") or {})
     meters = [m["entity_id"] for m in (store.get("hints") or {}).get("meters", [])]
     book.meters = set(meters)
+    book.humid_rooms = {h["room"] for h in (store.get("hints") or {}).get("humidity", [])}
     book.spot_fixtures = {sp["spot"]: sp["fixture"] for sp in opts.get("spots", []) if sp.get("fixture")}
     book.appliances = {a["entity_id"]: a.get("name") or a["entity_id"] for a in opts.get("appliances", [])}
     days = dict(store.get("meter_days") or {})

@@ -100,6 +100,7 @@ def load_book(folder: Path) -> tuple[Book, str]:
     book = Book.from_dict(store["book"], keep_days=3650)
     book.inventory = dict(opts.get("inventory") or {})
     book.meters = {m["entity_id"] for m in (store.get("hints") or {}).get("meters", [])}
+    book.humid_rooms = {h["room"] for h in (store.get("hints") or {}).get("humidity", [])}
     book.spot_fixtures = {sp["spot"]: sp["fixture"] for sp in opts.get("spots", []) if sp.get("fixture")}
     book.appliances = {a["entity_id"]: a.get("name") or a["entity_id"] for a in opts.get("appliances", [])}
     return book, conf.get("time_zone", "UTC")

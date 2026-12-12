@@ -485,6 +485,26 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     bathroom active, 13 move into it and none out of it; 3 started with several rooms active and can't be told. Over
     all the uses with one bathroom active, the ones placed in another bathroom: 13 of 369 -> 6 of 375 (more of them
     now land on a bathroom's fixture at all). Placing only: the splitter is 0.2.35's.
+- **0.2.37.** **The washer's meter takes its water back** (`Book.not_claimable`, `meter_claims(held=)`,
+  `Flowprint._claim_meters`). A week on 0.2.36, the self-check's one problem was the meter: Laundry came to 0.74, 0.55
+  and 0.71 of what the washer's own meter counted (12-09 to 12-11), after 0.88-1.02 before. Three causes, read against
+  each 15-minute reading:
+  - Its 6 gal fills (2.5 gal/min, 2.5 minutes) run like a short shower and went to the primary bathroom's shower, with
+    no one there or someone at its sink, its air still; a kept shower's use was the meter's only when someone was in
+    another room and not its own. Now, in a bathroom whose humidity Flowprint reads, only its air keeps a shower's or a
+    bath's use from the meter (a shower raises it; a fill doesn't); a bathroom it doesn't read keeps 0.2.31's rule.
+  - Its 3 gal fills ran like a flush and went to the toilet, which the meter could never take. Now a toilet's use is
+    the meter's unless someone was in its bathroom (or its air rose), or no room said where anyone was.
+  - A use comes to the book only when its run ends, and since 0.2.35 a run often ends after the reading that counted
+    it: the meter claimed only as it read, so those were never its. Now it claims again from the readings it kept (an
+    hour) as a run ends and as a use's later word comes in, and a use waits for its later word (its air, an
+    appliance's power) first. The uses a rise already holds come out of its share before it takes more, so it never takes more than it
+    counted. A reading after a moment the meter was unavailable is counted from its last number (it was lost before).
+  - **Checked against the book** (12-12, with the meter's history; claimed after a regroup): Laundry 0.71 -> 0.92,
+    0.88 -> 0.98, 0.81 -> 0.92 on 12-09 to 12-11; 11-30 and 12-01 unchanged. Of what it takes back that the old rules
+    kept from it, 6 fills were in the primary shower (its air still), 2 at its toilet (people in other rooms). The primary shower's shape, rid of the
+    fills, is narrower, so some short uses that fit it only through them go elsewhere (to the kitchen faucet, or a
+    toilet candidate not kept); no use humidity put in a bathroom moved.
 
 ## Testing
 

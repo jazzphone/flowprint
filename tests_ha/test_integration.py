@@ -862,9 +862,28 @@ async def test_an_appliances_own_water_meter_is_found_and_claims_its_fills(hass:
     fill = fp.book.records[-1]
     assert fill.context.get("sensor.washer_water_consumption") is None
     freezer.tick(dt.timedelta(minutes=6))
-    hass.states.async_set("sensor.washer_water_consumption", f"{10.0 + fill.volume / GPM:.2f}", {"unit_of_measurement": "gal"})
+    read = 10.0 + fill.volume / GPM
+    hass.states.async_set("sensor.washer_water_consumption", f"{read:.2f}", {"unit_of_measurement": "gal"})
     await hass.async_block_till_done()
     assert fill.context.get("sensor.washer_water_consumption") == "on"
+    # 0.2.37: the next fill is read while its water still runs (its use comes when the run ends), after a moment the
+    # meter was unavailable: claimed when it comes, against the last reading that was a number
+    freezer.tick(dt.timedelta(minutes=10))
+    count = len(fp.book.records)
+    for i, value in enumerate([1.4, 2.2] + [2.4] * 15 + [0.6, 0.3, 0.1] + [0.0] * 4):
+        set_flow(hass, value)
+        freezer.tick(dt.timedelta(seconds=4))
+        await hass.async_block_till_done()
+        if i == 10:  # (the water still running)
+            hass.states.async_set("sensor.washer_water_consumption", "unavailable")
+            await hass.async_block_till_done()
+            hass.states.async_set("sensor.washer_water_consumption", f"{read + 3.2:.2f}", {"unit_of_measurement": "gal"})
+            await hass.async_block_till_done()
+            assert len(fp.book.records) == count  # (its use not in the book yet)
+    second = max(fp.book.records[count:], key=lambda r: r.volume)
+    assert second.context.get("sensor.washer_water_consumption") == "on"
+    day = dt_util.as_local(dt_util.utcnow()).date().isoformat()
+    assert round(fp.meter_days["sensor.washer_water_consumption"][day] / GPM, 1) == round(fill.volume / GPM + 3.2, 1)
 
 
 async def test_configure_a_spot_and_its_sensors_say_who_was_at_the_sink(hass: HomeAssistant, hass_storage) -> None:

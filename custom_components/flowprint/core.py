@@ -118,6 +118,13 @@ CONTEXT_VERSION = 5
 AWAY_STATES = {"armed_away", "armed_vacation", "not_home", "away", "on", "0"}
 
 
+def _as_float(state: str | None) -> float | None:
+    try:
+        return float(state) if state is not None else None
+    except ValueError:
+        return None
+
+
 def to_lpm(state: State) -> float | None:
     """A flow sensor's state in L/min (None when it has no number)."""
     if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -280,6 +287,7 @@ class Flowprint:
         self.book = Book(keep_days=KEEP_DAYS)
         self.book.inventory = dict(opts.get(CONF_INVENTORY) or {})
         self.book.meters = {h.entity_id for h in self.hints.meters}
+        self.book.humid_rooms = {h.room for h in self.hints.humidity}
         self.book.spot_fixtures = spot_fixtures(dict(opts))
         self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
         self.splitter = Splitter(shapes=self._shape_cost)
@@ -327,6 +335,7 @@ class Flowprint:
             self.book = Book.from_dict(data["book"], keep_days=KEEP_DAYS)
             self.book.inventory = dict(self.entry.options.get(CONF_INVENTORY) or {})
             self.book.meters = {h.entity_id for h in self.hints.meters}
+            self.book.humid_rooms = {h.room for h in self.hints.humidity}
             self.book.spot_fixtures = spot_fixtures(dict(self.entry.options))
             self.book.appliances = {h.entity_id: h.name for h in self.hints.appliances}
             self.leaks = LeakWatch(self.book, self.settings)
@@ -665,8 +674,8 @@ class Flowprint:
         line.add(st.last_changed.timestamp(), st.state)
         line.prune(st.last_changed.timestamp() - TIMELINE_KEEP_S)
         meter = next((m for m in self.hints.meters if m.entity_id == event.data["entity_id"]), None)
-        if meter is not None and (old := event.data["old_state"]) is not None:
-            self._meter_rose(meter, old, st)
+        if meter is not None and event.data["old_state"] is not None:
+            self._meter_rose(meter, st)
 
     def _apply_refills(self) -> None:
         """The refills check's tuned numbers (engine.tune, only ever sharper), on the leak watch's settings."""
@@ -675,12 +684,15 @@ class Flowprint:
             value = (self.tuning.get("refills") or {}).get(key, getattr(defaults, key))
             setattr(self.settings, key, tuple(value) if isinstance(value, list) else value)
 
-    def _count_meter(self, meter: MeterHint, old: State, new: State) -> None:
-        """A meter's rise, added to its local day (what the self-check holds the appliance to)."""
-        try:
-            rise = (float(new.state) - float(old.state)) * meter.to_liters
-        except ValueError:
+    def _count_meter(self, meter: MeterHint, new: State) -> None:
+        """A meter's rise, added to its local day (what the self-check holds the appliance to): from its last reading
+        that was a number (0.2.37: not lost to a moment it was unavailable)."""
+        line = self.timelines.get(meter.entity_id)
+        prev = next((v for s in reversed(line.states[:-1]) if (v := _as_float(s)) is not None), None) if line else None
+        now = _as_float(new.state)
+        if prev is None or now is None:
             return
+        rise = (now - prev) * meter.to_liters
         if rise > 0:
             day = dt_util.as_local(new.last_changed).date().isoformat()
             days = self.meter_days.setdefault(meter.entity_id, {})
@@ -688,16 +700,30 @@ class Flowprint:
             for old_day in sorted(days)[:-30]:  # (a month is plenty)
                 del days[old_day]
 
-    def _meter_rose(self, meter: MeterHint, old: State, new: State) -> None:
+    def _meter_rose(self, meter: MeterHint, new: State) -> None:
         """An appliance's own meter read again: the uses since its last reading, up to what it counted, are its."""
-        two = Timeline()
-        two.add(old.last_changed.timestamp(), old.state)
-        two.add(new.last_changed.timestamp(), new.state)
-        self._count_meter(meter, old, new)
-        ids = meter_claims(self.book.records[-200:], two, meter.to_liters, self.book.not_claimable)
-        if ids:
-            moved = self.book.claimed(meter.entity_id, ids)
-            _LOGGER.debug("%s counted %d uses (%d moved to its appliance)", meter.entity_id, len(ids), len(moved))
+        self._count_meter(meter, new)
+        self._claim_meters()
+
+    def _claim_meters(self) -> None:
+        """(0.2.37) What each appliance's own meter counted in the last hour, claimed again: as it reads, as a run ends,
+        and as a use's later word comes in. A use comes to the book only when its run ends, often after the reading that
+        counted it, and a use waits for its later word (its bathroom's air: was it a shower?); each time, the uses a
+        rise already holds come out of its share first."""
+        waiting = {*self._hot_pending, *self._later_due}
+        recent = self.book.records[-200:]
+        claimed, moved = 0, 0
+        for meter in self.hints.meters:
+            if not (line := self.timelines.get(meter.entity_id)):
+                continue
+            held = {r.id for r in recent if r.context.get(meter.entity_id) == "on"}
+            ids = meter_claims(recent, line, meter.to_liters,
+                               lambda r: r.id in waiting or self.book.not_claimable(r), held=held) - held
+            if ids:
+                claimed += len(ids)
+                moved += len(self.book.claimed(meter.entity_id, ids))
+                _LOGGER.debug("%s counted %d more uses", meter.entity_id, len(ids))
+        if claimed:
             self.save()
             self.changed(fixtures=bool(moved))
 
@@ -774,6 +800,7 @@ class Flowprint:
             self.teaching["started_at"] = None  # (a run that held none of it: watch for the lesson's water again)
         began += self.leaks.live(run.end, None)
         self._announce(began)
+        self._claim_meters()  # (0.2.37: a meter may have counted this run's uses before they came)
         self.save()
         self.changed()
 
@@ -787,6 +814,7 @@ class Flowprint:
                                                         tank_busy=self.book.tank_busy(rec.start)))
             if self.book.settle_fill(rec) or self.book.settle_humid(rec):  # (an appliance's fill, or a shower, known
                 self.changed()  # now: its)
+            self._claim_meters()  # (0.2.37: its air, and an appliance's power, known now)
             self.save()
 
         return done

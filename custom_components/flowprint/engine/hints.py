@@ -182,9 +182,11 @@ METER_OVER = 1.1
 METER_UNITS = {"gal": 3.785411784, "l": 1.0, "L": 1.0, "m³": 1000.0, "ft³": 28.316846592, "CCF": 2831.6846592}
 
 
-def meter_claims(records, line: Timeline, to_liters: float = 1.0, skip=lambda r: False) -> set[str]:
+def meter_claims(records, line: Timeline, to_liters: float = 1.0, skip=lambda r: False,
+                 held: frozenset[str] | set[str] = frozenset()) -> set[str]:
     """The ids of the uses a meter's rises claim (each rise: the uses since the reading before, biggest first, up to
-    the rise and a tenth). `records` are the house's uses, any order; `line` the meter's readings."""
+    the rise and a tenth). `records` are the house's uses, any order; `line` the meter's readings; `held` the uses it
+    claimed already (0.2.37: it claims again as later uses come in, and each rise's own come out of its share first)."""
     out: set[str] = set()
     prev_t, prev_v = None, None
     by_start = sorted(records, key=lambda r: r.start)
@@ -196,8 +198,12 @@ def meter_claims(records, line: Timeline, to_liters: float = 1.0, skip=lambda r:
             budget = (v - prev_v) * to_liters * METER_OVER
             since = max(prev_t, t - METER_WINDOW_S) - METER_EARLY_S
             took = 0.0
+            for r in by_start:
+                if since <= r.start <= t and r.id in held and r.id not in out:
+                    out.add(r.id)
+                    took += r.volume
             for r in sorted((r for r in by_start if since <= r.start <= t and r.volume >= METER_MIN_L
-                             and r.id not in out and not skip(r)), key=lambda r: -r.volume):
+                             and r.id not in out and r.id not in held and not skip(r)), key=lambda r: -r.volume):
                 if took + r.volume <= budget:
                     out.add(r.id)
                     took += r.volume

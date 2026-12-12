@@ -270,6 +270,9 @@ class Book:
         # the meters of appliances that count their own water (their context keys: a use one claimed says "on"); the
         # house's, set from its hints, not stored
         self.meters: set[str] = set()
+        # (0.2.37) the rooms whose humidity Flowprint reads: there a shower says where it ran by its air (`not_claimable`);
+        # the house's, set from its hints, not stored
+        self.humid_rooms: set[str] = set()
         # (0.2.18) each spot's fixture ({"Kitchen Sink": "f2"}): a use no one was at the spot for isn't that fixture's,
         # when it fits another; the house's, set from its options, not stored
         self.spot_fixtures: dict[str, str] = {}
@@ -897,20 +900,24 @@ class Book:
                 r.fixture = None
 
     def not_claimable(self, rec: Record) -> bool:
-        """A use a meter never claims: one a person put somewhere; of a kept toilet; of a kept shower or bath when
-        someone was in its bathroom, or no room said where anyone was (0.2.31: on one house a washer's 5 gal fills ran
-        like a short shower, went to the Master's while the house's sensors had people upstairs, and its meter could
-        take none of them back); or another appliance's fill, by its power (0.2.26)."""
+        """A use a meter never claims: one a person put somewhere; another appliance's fill, by its power (0.2.26); a
+        kept shower's or bath's whose bathroom's humidity rose (its air says it ran there), or, in a bathroom whose air
+        Flowprint doesn't read, when someone was in it or no room said where anyone was; a kept toilet's when someone was
+        in its bathroom or no room said where anyone was. (0.2.37: on one house, 2026-12-09 to 12-11, the washer's 6 gal
+        fills ran like a short shower and its 3 gal ones like a flush, went to the Master's shower and toilet with
+        no one, or no air, there, and its meter could take none of them back: Laundry came to 55-74 % of it.)"""
         fx = self.fixtures.get(rec.fixture) if rec.fixture else None
         if rec.pinned or self._fill_fixture(rec) is not None:
             return True
         if fx is None or not fx.confirmed or fx.kind not in BATHROOM_KINDS:
             return False
-        if fx.kind == "toilet":
-            return True
         room = self.room_named(fx.name)
+        if room is None:
+            return True
+        if fx.kind != "toilet" and room in self.humid_rooms:
+            return room in _rooms(rec, HUMID)
         active = _active(rec)
-        return room is None or not active or room in active
+        return not active or room in active
 
     def claimed(self, key: str, ids: set[str]) -> list[Record]:
         """A meter claimed these uses (`meter_claims`): each says so, and goes to the meter's appliance unless a person

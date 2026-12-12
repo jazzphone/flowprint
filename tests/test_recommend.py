@@ -971,9 +971,11 @@ def test_a_regroup_after_the_contexts_change_finds_the_meters_appliance_afresh()
     assert all(r.fixture == laundry.id for r in book.records)
 
 
-def test_a_meter_may_claim_a_kept_showers_use_when_its_bathroom_was_empty_but_never_a_toilets():
+def test_a_meter_may_claim_a_kept_showers_or_toilets_use_unless_its_bathroom_says_it_was_there():
     """The house, 2026-12-01: two of the washer's 5.4 gal fills ran like a short shower and went to the Master's while
-    the house's sensors had people upstairs; the washer's meter counted them and could take neither back."""
+    the house's sensors had people upstairs; the washer's meter counted them and could take neither back. 2026-12-09 to
+    12-11 (0.2.37): its fills went to the Master's shower with someone, or no one at all, in the Master but its air
+    still, and to its toilet with people only elsewhere; Laundry came to 55-74 % of the meter."""
     book = Book()
     for u in uses(12, 2.3, 480, 70):
         book.add(u, ctx("Master Bath"))
@@ -990,10 +992,46 @@ def test_a_meter_may_claim_a_kept_showers_use_when_its_bathroom_was_empty_but_ne
     book.set_kind(toilet.id, "toilet")
     fill = book.add(uses(1, 2.4, 130, 72, at=2 * 10**6)[0], {"rooms": "Upstairs Bath"})
     fill.fixture = shower.id
+    # a bathroom whose air Flowprint doesn't read: someone in it, or no room said, keeps its shower's use
     assert not book.not_claimable(fill)  # (someone upstairs, no one in the Master)
     for said in ({"rooms": "Master Bath"}, {"humid": "Master Bath"}, {}):  # (in it, its air, or no room said)
         fill.context = dict(said)
         assert book.not_claimable(fill), said
+    # one whose air it reads: only its air keeps it (a shower raises it; a washer's fill, with someone at the sink, not)
+    book.humid_rooms = {"Master Bath"}
+    for said in ({"rooms": "Upstairs Bath"}, {"rooms": "Master Bath"}, {}):
+        fill.context = dict(said)
+        assert not book.not_claimable(fill), said
+    fill.context = {"rooms": "Master Bath", "humid": "Master Bath"}
+    assert book.not_claimable(fill)
+    # a toilet's: someone in its bathroom (or its air: a shower there), or no room said, keeps it
     flush = book.uses_of(toilet.id)[0]
     flush.context = {"rooms": "Upstairs Bath"}
+    assert not book.not_claimable(flush)
+    for said in ({"rooms": "Master Bath"}, {"humid": "Master Bath"}, {}):
+        flush.context = dict(said)
+        assert book.not_claimable(flush), said
+    flush.pinned = True  # (a person put it there)
+    flush.context = {"rooms": "Upstairs Bath"}
     assert book.not_claimable(flush)
+
+
+def test_a_meter_claims_again_as_uses_come_in_each_rise_its_own_first():
+    """0.2.37: a use comes to the book when its run ends, often after the washer's meter read it; claimed again then,
+    the uses a rise already took come out of its share first, so a rise never takes more than it counted."""
+    from flowprint_engine.hints import Timeline, meter_claims
+
+    book = Book()
+    t0 = T0 + 10**6
+    first = book.add(Use(start=t0 + 60, end=t0 + 210, flow=2.4 * GPM, peak=2.4 * GPM, volume=6.0 * GPM), {})
+    line = Timeline()
+    for t, gal in ((t0, 10.0), (t0 + 600, 16.6)):
+        line.add(t, str(gal))
+    assert meter_claims(book.records, line, GPM) == {first.id}
+    # the next fill is read at the next reading, but its run ends after it: claimed as it comes, on the second rise
+    line.add(t0 + 900, "19.7")  # (3.1 gal)
+    late = book.add(Use(start=t0 + 700, end=t0 + 760, flow=3.0 * GPM, peak=3.0 * GPM, volume=3.0 * GPM), {})
+    assert meter_claims(book.records, line, GPM, held={first.id}) == {first.id, late.id}
+    # a first fill held already isn't counted again: a rise's share is what it counted, less what it holds
+    more = book.add(Use(start=t0 + 100, end=t0 + 160, flow=3.0 * GPM, peak=3.0 * GPM, volume=3.0 * GPM), {})
+    assert more.id not in meter_claims(book.records, line, GPM, held={first.id, late.id})
