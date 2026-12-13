@@ -188,10 +188,18 @@ def _register_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(DOMAIN, "stop_teaching", live(lambda fp, d, t: fp.stop_teaching(t)))
     hass.services.async_register(DOMAIN, "forget_lesson", live(lambda fp, d, t: fp.forget_lesson()))
+    def relabel(fp: Flowprint, d) -> None:
+        """(0.2.39) With a name and no fixture: a new kept fixture, made from this one use (a tub filled once, which
+        no lesson caught as its water started)."""
+        if d.get("name") and not d.get("fixture_id"):
+            fp.book.taught(d["use_id"], None, " ".join(d["name"].split()), d.get("kind"))
+        else:
+            fp.book.relabel(d["use_id"], d.get("fixture_id"))
+
     hass.services.async_register(
-        DOMAIN, "relabel_use",
-        correction(lambda fp, d: fp.book.relabel(d["use_id"], d.get("fixture_id"))),
-        vol.Schema({vol.Required("use_id"): cv.string, vol.Optional("fixture_id"): vol.Any(cv.string, None)}),
+        DOMAIN, "relabel_use", correction(relabel),
+        vol.Schema({vol.Required("use_id"): cv.string, vol.Optional("fixture_id"): vol.Any(cv.string, None),
+                    vol.Optional("name"): cv.string, vol.Optional("kind"): vol.In(KINDS)}),
     )
 
     def accept_one(fp: Flowprint, d) -> None:

@@ -67,6 +67,14 @@ relabel_use:
     fixture_id:
       selector:
         text:
+    name:
+      selector:
+        text:
+    kind:
+      selector:
+        select:
+          translation_key: kind
+          options: [toilet, shower, bath, faucet, appliance, irrigation, small, other]
 regroup:
 clear_leaks:
   fields:

@@ -455,7 +455,7 @@
     },
     "relabel_use": {
       "name": "Move a use",
-      "description": "Puts one use with a fixture, or with none, and keeps it there.",
+      "description": "Puts one use with a fixture, or with none, and keeps it there; or, with a name, makes it a new kept fixture.",
       "fields": {
         "use_id": {
           "name": "Use",
@@ -464,6 +464,14 @@
         "fixture_id": {
           "name": "Fixture",
           "description": "The fixture it belongs to. Leave empty for none."
+        },
+        "name": {
+          "name": "New fixture",
+          "description": "Instead of a fixture: the name of a new kept fixture this use is (\"Primary Bathroom Bath\")."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "The new fixture's kind. Left empty, Flowprint guesses from the use's shape."
         }
       }
     },

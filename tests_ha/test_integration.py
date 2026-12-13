@@ -455,6 +455,16 @@ async def test_a_use_says_what_else_it_could_have_been_and_can_be_moved(hass: Ho
     await hass.services.async_call(DOMAIN, "relabel_use", {"use_id": recent[0]["id"], "fixture_id": None}, blocking=True)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.hall_toilet_water_today").attributes["recent"][0]["id"] != ev.data["use_id"]
+    # 0.2.39: with a name, the use is a new kept fixture of its own (a tub filled once, no lesson caught it)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.services.async_call(DOMAIN, "relabel_use", {"use_id": ev.data["use_id"], "name": "Hall  Bath",
+                                                           "kind": "bath"}, blocking=True)
+    fp = entry.runtime_data
+    rec = next(r for r in fp.book.records if r.id == ev.data["use_id"])
+    fx = fp.book.fixtures[rec.fixture]
+    assert (fx.name, fx.kind, fx.confirmed, rec.pinned) == ("Hall Bath", "bath", True, True)
+    fp.book.regroup()
+    assert rec.fixture == fx.id
 
 
 async def test_the_ask_which_fixture_blueprint_is_valid(hass: HomeAssistant) -> None:

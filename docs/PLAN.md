@@ -512,6 +512,9 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   a CONTEXT_VERSION change would read every hint sensor again for every use, and the recorder keeps about two weeks
   where the book keeps more, so older uses would lose their rooms and air. Against the house's book (12-12): Laundry
   0.95, 0.98, 0.94 of the meter on 12-09 to 12-11; no older use moves into or out of Laundry.
+- **0.2.39.** **One use can be a new fixture** (`relabel_use` with `name`, `kind`: `Book.taught`). A lesson catches a
+  fixture as its water starts; a tub filled once, with no lesson, had no way in: `relabel_use` moved a use only to a
+  fixture that existed. With a name and no fixture, the use becomes a new kept fixture, its shape a taught part.
 
 ## Testing
 
