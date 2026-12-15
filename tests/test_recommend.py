@@ -1035,3 +1035,42 @@ def test_a_meter_claims_again_as_uses_come_in_each_rise_its_own_first():
     # a first fill held already isn't counted again: a rise's share is what it counted, less what it holds
     more = book.add(Use(start=t0 + 100, end=t0 + 160, flow=3.0 * GPM, peak=3.0 * GPM, volume=3.0 * GPM), {})
     assert more.id not in meter_claims(book.records, line, GPM, held={first.id, late.id})
+
+
+def test_a_toilet_flushed_twice_is_its_own_when_only_its_bathroom_has_someone_in_it():
+    """0.2.40: on one house the guest bathroom's toilet (1.3 gal in 29 s a flush) ran 2.6 gal in 50-60 s most mornings,
+    someone in the guest bathroom only, and went to a toilet candidate no one kept. Two toilets flushed at once, another
+    bathroom with someone in it, or the washer running leave such a use where it was."""
+    book = Book()
+    for u in uses(12, 2.7, 29, 80):
+        book.add(u, ctx("Guest Bath"))
+    for u in uses(12, 3.4, 48, 81, at=10**6):
+        book.add(u, ctx("Master Bath"))
+    book.regroup()
+    from flowprint_engine.fixtures import flow_and_duration
+
+    guest = min(book.fixtures.values(), key=lambda f: flow_and_duration(f.parts[0].center)[1])
+    master = next(f for f in book.fixtures.values() if f.id != guest.id)
+    book.rename(guest.id, "Guest Bath Toilet")
+    book.set_kind(guest.id, "toilet")
+    book.rename(master.id, "Master Bath Toilet")
+    book.set_kind(master.id, "toilet")
+    book.appliances = {"binary_sensor.washer_running": "Washer"}
+
+    def use(gpm, secs, n):
+        return uses(1, gpm, secs, 90 + n, at=2 * 10**6 + n * 3600)[0]
+
+    twice = book.add(use(2.7, 58, 0), {"room": "Guest Bath", "rooms": "Guest Bath,Kitchen"})
+    assert twice.fixture == guest.id  # (the kitchen isn't a bathroom)
+    for n, (u, said) in enumerate([
+        (use(2.7, 58, 1), {"room": "Guest Bath", "rooms": "Guest Bath,Master Bath"}),  # (two bathrooms: two toilets?)
+        (use(5.5, 30, 2), {"room": "Guest Bath", "rooms": "Guest Bath"}),  # (two at once: twice the flow)
+        (use(2.7, 58, 3), {"room": "Guest Bath", "rooms": "Guest Bath", "binary_sensor.washer_running": "on"}),
+        (use(2.7, 58, 4), {}),  # (no one seen)
+    ]):
+        rec = book.add(u, said)
+        assert rec.fixture not in (guest.id, master.id), said
+    single = book.add(use(2.7, 29, 5), {"room": "Guest Bath", "rooms": "Guest Bath,Master Bath"})
+    assert single.fixture == guest.id  # (one flush: as before)
+    book.regroup()
+    assert twice.fixture == guest.id and single.fixture == guest.id

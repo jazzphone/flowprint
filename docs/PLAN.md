@@ -515,6 +515,18 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
 - **0.2.39.** **One use can be a new fixture** (`relabel_use` with `name`, `kind`: `Book.taught`). A lesson catches a
   fixture as its water starts; a tub filled once, with no lesson, had no way in: `relabel_use` moved a use only to a
   fixture that existed. With a name and no fixture, the use becomes a new kept fixture, its shape a taught part.
+- **0.2.40.** **A toilet flushed twice is its own** (`Book._double_flush`). Most mornings the guest bathroom's toilet
+  (1.3 gal in 29 s a flush) ran 2.6 gal in 50-60 s, someone in the guest bathroom only, and went to a toilet candidate
+  no one kept: too long for one of its flushes. A use none of the kept fixtures fits goes to a kept toilet when half
+  of it fits that toilet (its own flow, twice as long), and its bathroom is the only one anyone was in as it started.
+  Two toilets at once run at twice the flow, so no half fits; one after the other look like one flushed twice, so
+  another bathroom with someone in it leaves the use unsure; a washer's fill runs like one too, so not while an
+  appliance runs or its meter claimed the use. A double flush is the toilet's but not its shape (`_refit` leaves a
+  toilet's uses beyond JOIN out).
+  - **Checked against the book** (12-15, 2,521 uses): 8 move. 5 are double flushes, each with one bathroom occupied
+    (three guest-bathroom mornings, two in the primary). The toilet candidate, its other 6 uses too scattered to
+    crowd, is gone: one of them fits the primary toilet, and a 20 gal/min spike goes to Other. A sink use just after a
+    guest double flush follows it to the guest faucet.
 
 ## Testing
 

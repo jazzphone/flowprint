@@ -829,7 +829,30 @@ class Book:
         if humid := self._humid_shower(rec, fixtures):
             return humid
         fits = self._fits(rec, fixtures, profiles)
+        kept = bool(fits) and (fx := self.fixtures.get(fits[0])) is not None and fx.confirmed
+        if not kept and (twice := self._double_flush(rec, fixtures)):
+            return twice
         return fits[0] if fits else None
+
+    def _double_flush(self, rec: Record, fixtures) -> str | None:
+        """(0.2.40) A kept toilet flushed twice (or its handle held): its own flow, twice as long as one of its flushes
+        -- half the use fits it -- when its bathroom is the only one anyone was in as the use started. Two toilets
+        flushed at once run at twice the flow (no half fits); one after the other look the same as one flushed twice,
+        so another bathroom with someone in it leaves the use unsure. A washer's fill runs like one too: not while an
+        appliance runs. On one house a guest bathroom's toilet, 1.3 gal in 29 s a flush, ran 2.6 gal in 50-60 s most
+        mornings and went to a toilet candidate no one kept."""
+        if any(rec.context.get(k) == "on" for k in (*self.appliances, *self.meters)):
+            return None
+        present = _rooms(rec, ROOMS) or ({rec.context[ROOM]} if rec.context.get(ROOM) else set())
+        baths = {r for r in present if any(w in r.casefold() for w in BATHROOM_WORDS)}
+        if len(baths) != 1:
+            return None
+        room = next(iter(baths)).casefold()
+        half = fingerprint(rec.flow, rec.duration / 2)
+        toilets = self._toilet_rooms()
+        found = [f.id for f in fixtures if f.id in toilets and toilets[f.id].casefold() == room
+                 and f.distance(half) <= JOIN]
+        return found[0] if len(found) == 1 else None
 
     def shape_cost(self, flow: float, duration: float) -> float | None:
         """(0.2.35) How unlike the fixtures the house kept a use of this flow (L/min) and duration (s) is, in nats: of
@@ -1163,7 +1186,8 @@ class Book:
         for fx in fixtures:
             by_part: dict[int, list[tuple[float, float]]] = defaultdict(list)
             for r in self.records:
-                if r.fixture == fx.id:
+                if r.fixture == fx.id and not (fx.kind == "toilet" and fx.distance(r.point) > JOIN):
+                    # (0.2.40: a toilet's double flush is its, but not its shape: one flush's stays one flush's)
                     by_part[fx.nearest_part(r.point)].append(r.point)
             for i, pts in by_part.items():
                 if len(pts) >= 3:
