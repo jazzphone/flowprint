@@ -1074,3 +1074,36 @@ def test_a_toilet_flushed_twice_is_its_own_when_only_its_bathroom_has_someone_in
     assert single.fixture == guest.id  # (one flush: as before)
     book.regroup()
     assert twice.fixture == guest.id and single.fixture == guest.id
+
+
+def test_a_shower_started_at_the_tub_spout_is_no_bath():
+    """0.2.41: on one house a shower ran at the tub spout (3.3 gal/min) for two minutes, then at the head's 2.3; its mean
+    fit the kept bath better than the shower. A tub fills at one rate: a use whose peak ran past BATH_STEADY times its
+    mean, that the room's shower fits too, is the shower's. A dog washed in the tub, on and off, fits no shower."""
+    book = Book()
+    for n, secs in enumerate((250, 400, 600)):
+        for u in uses(5, 2.3, secs, 70 + n, at=n * 10**5):
+            book.add(u, ctx("Primary Bath", humid="Primary Bath"))
+    book.regroup()
+    (shower,) = book.fixtures.values()
+    book.rename(shower.id, "Primary Bath Shower")
+    book.set_kind(shower.id, "shower")
+    tub = book.add(uses(1, 3.4, 466, 71, at=10**6)[0], ctx("Primary Bath", humid="Primary Bath"))
+    bath = book.taught(tub.id, None, "Primary Bath Bath", "bath")
+    top_off = book.add(uses(1, 3.4, 200, 72, at=2 * 10**6)[0], ctx("Primary Bath", humid="Primary Bath"))
+    assert top_off.fixture == bath.id  # (a steady fill: as before)
+    u = uses(1, 3.0, 256, 73, at=3 * 10**6)[0]
+    u.peak = 3.4 * GPM
+    warmed = book.add(u, ctx("Primary Bath", humid="Primary Bath"))
+    assert warmed.fixture == shower.id
+    # (a hall bath's tub, used on and off to wash a dog, its shower nowhere near: still the bath)
+    hall_tub = book.taught(book.add(uses(1, 2.1, 60, 75, at=5 * 10**6)[0], ctx("Hall Bath")).id, None,
+                           "Hall Bath Bath", "bath")
+    book.taught(book.add(uses(1, 0.96, 74, 76, at=6 * 10**6)[0], ctx("Hall Bath")).id, None, "Hall Bath Shower",
+                "shower")
+    dog = uses(1, 1.8, 370, 77, at=7 * 10**6)[0]
+    dog.peak = 5.1 * GPM
+    dog_bath = book.add(dog, ctx("Hall Bath", humid="Hall Bath"))
+    assert dog_bath.fixture == hall_tub.id
+    book.regroup()
+    assert warmed.fixture == shower.id and top_off.fixture == bath.id and dog_bath.fixture == hall_tub.id

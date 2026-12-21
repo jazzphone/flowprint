@@ -527,6 +527,15 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
     (three guest-bathroom mornings, two in the primary). The toilet candidate, its other 6 uses too scattered to
     crowd, is gone: one of them fits the primary toilet, and a 20 gal/min spike goes to Other. A sink use just after a
     guest double flush follows it to the guest faucet.
+- **0.2.41.** **A shower started at the tub spout is no bath** (`BATH_STEADY`, `Book._shower_not_bath`). On one house a
+  shower ran at the tub spout (3.3 gal/min) for about two minutes, then at the head's 2.3. Its mean, 2.9-3.1, fit the
+  kept bath (taught from a fill at 3.4) better than the shower, so two showers counted as baths no one took. A tub
+  filling runs at the spout's one rate (the house's fills peaked at 1.01 times their mean): a use whose peak ran past
+  1.1 times its mean, that its room's kept shower fits too, is the shower's, in the fit and in the humidity rule. A tub
+  used on and off is unsteady too: a dog washed in the guest tub (a minute at 5.2 gal/min, four at 1.4) fits no shower
+  and stays the bath (the rule's first draft, which dropped every unsteady bath, sent it to the guest faucet).
+  - **Checked against the book** (12-20, 3,051 uses, the three corrected uses pinned): none moves. Unpinned, the rule
+    puts the two showers in the shower and the dog bath in the bath.
 
 ## Testing
 

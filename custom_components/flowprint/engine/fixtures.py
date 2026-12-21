@@ -76,6 +76,11 @@ SHOWER_MIN_S = 180.0
 # otherwise take it. On one house, 3 of a daughter's showers (14-24 minutes, at 0.9-1.7 gal/min, humidity rising only
 # in her bathroom) were 3.2-4.0 spreads from her shower and went to another bathroom's faucet, or to none.
 HUMID_JOIN = 5.0
+# (0.2.41) A tub filling runs at its spout's one rate: a use whose peak ran this far above its mean flow, that its
+# room's kept shower fits too, is the shower's, not the bath's. On one house a shower started at the tub spout (3.3
+# gal/min) for two minutes, then ran at the head's 2.3: its mean, 3.1, fit the bath better than the shower. The house's
+# tub fills ran at 1.01. A tub used on and off (a dog washed in it) is unsteady too, but no shower fits it: still the bath.
+BATH_STEADY = 1.1
 # Otherwise a use is credited to one of the rooms active when it started: of those more typical of its fixture than of the
 # house's uses (lift of 1 or more), the hints' room when it's one, else the most typical.
 # A fixture's uses come from several rooms when at least two each hold this share (and MIN_ROOM_USES): split by room.
@@ -834,6 +839,20 @@ class Book:
             return twice
         return fits[0] if fits else None
 
+    def _shower_not_bath(self, near: list, rec: Record) -> list:
+        """(0.2.41) Of the kept fixtures a use fits, a bath whose room's kept shower it fits too goes, when the use ran
+        unsteady (BATH_STEADY): a shower started at the tub spout."""
+        if rec.peak <= BATH_STEADY * rec.flow:
+            return near
+        rooms = self._room_names()
+
+        def room(f: Fixture) -> str | None:
+            low = f.name.casefold()
+            return max((r for r in rooms if low.startswith(r.casefold() + " ")), key=len, default=None)
+
+        showers = {room(f) for f, _ in near if f.kind == "shower" and f.confirmed and not f.ignored} - {None}
+        return [(f, d) for f, d in near if not (f.kind == "bath" and f.confirmed and room(f) in showers)]
+
     def _double_flush(self, rec: Record, fixtures) -> str | None:
         """(0.2.40) A kept toilet flushed twice (or its handle held): its own flow, twice as long as one of its flushes
         -- half the use fits it -- when its bathroom is the only one anyone was in as the use started. Two toilets
@@ -878,6 +897,8 @@ class Book:
         near = [(f.distance(rec.point), f.id) for f in fixtures if f.confirmed and not f.ignored
                 and f.kind in ("shower", "bath") and f.name.casefold().startswith(pre)]
         near = [x for x in near if x[0] <= HUMID_JOIN]
+        if near and rec.peak > BATH_STEADY * rec.flow and any(self.fixtures[i].kind == "shower" for _, i in near):
+            near = [x for x in near if self.fixtures[x[1]].kind == "shower"]
         return min(near)[1] if near else None
 
     def settle_humid(self, rec: Record) -> bool:
@@ -961,6 +982,7 @@ class Book:
         p = rec.point
         near = self._spot_kept([(f, f.distance(p)) for f in fixtures if f.distance(p) <= JOIN
                                 and not (f.kind == "faucet" and _flow(rec) > FAUCET_MAX_LPM)], rec.context)
+        near = self._shower_not_bath(near, rec)
         if by_room:
             near = self._room_kept(self._appliance_kept(self._meter_kept(near, rec), rec), rec, fixtures)
         if len(near) <= 1:
