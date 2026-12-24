@@ -536,6 +536,13 @@ way in and shows results in Home Assistant's unit system (gallons in the US).
   and stays the bath (the rule's first draft, which dropped every unsteady bath, sent it to the guest faucet).
   - **Checked against the book** (12-20, 3,051 uses, the three corrected uses pinned): none moves. Unpinned, the rule
     puts the two showers in the shower and the dog bath in the bath.
+- **0.2.42.** **Two showers at once are told apart by their shape** (`Book._room_kept`). On one house two showers ran at
+  once. The second, 0.6 from its own shower's shape (1.4 gal/min for 15 minutes), also fit a slow shape of the other
+  bathroom's, and went there: its one room, where someone was seen last, was the other bathroom. When a use as long as
+  a shower saw several rooms' humidity rise, those rooms' showers and baths now all stay in the running, and the shape
+  and the other hints settle it. With one room's humidity, that room still decides.
+  - **Checked against the book** (12-24, 3,328 uses): 1 moves, that shower. The 30 others that ran with two rooms
+    humid stay.
 
 ## Testing
 

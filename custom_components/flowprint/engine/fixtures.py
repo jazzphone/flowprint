@@ -1130,7 +1130,12 @@ class Book:
         use, else the room someone was in. Nothing is pinned: a better word later moves it again.
 
         (0.2.36) The room's own fixture of a look-alike's kind counts as fitting out to ROOM_JOIN, when every
-        look-alike of that kind it fits is of a room no one was in as the use started."""
+        look-alike of that kind it fits is of a room no one was in as the use started.
+
+        (0.2.42) Two showers at once: when a use as long as a shower saw several rooms' humidity rise, the room someone
+        was seen in last says nothing of which it was, so the look-alike showers and baths of those rooms all stay, for
+        the shape and the rest of the hints to settle. On one house a second shower, 0.6 from its own shower's shape,
+        went to the other bathroom's."""
         if not (room := _use_room(rec)):
             return near
         pre = room.casefold() + " "
@@ -1141,8 +1146,11 @@ class Book:
         if not mine:
             return near
         rooms = self._room_names()
+        humid = _rooms(rec, HUMID) if rec.duration >= SHOWER_MIN_S and not rec.context.get(AFTER) else set()
+        steamed = tuple(r.casefold() + " " for r in humid) if len(humid) > 1 and room in humid else ()
         return [(f, d) for f, d in near if not (
             f.confirmed and f.kind in mine and not f.name.casefold().startswith(pre)
+            and not (f.kind in ("shower", "bath") and steamed and f.name.casefold().startswith(steamed))
             and any(f.name.casefold().startswith(r.casefold() + " ") for r in rooms))]
 
     def _room_own(self, near: list, rec: Record, fixtures, pre: str) -> list:

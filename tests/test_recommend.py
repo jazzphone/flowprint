@@ -1107,3 +1107,24 @@ def test_a_shower_started_at_the_tub_spout_is_no_bath():
     assert dog_bath.fixture == hall_tub.id
     book.regroup()
     assert warmed.fixture == shower.id and top_off.fixture == bath.id and dog_bath.fixture == hall_tub.id
+
+
+def test_two_showers_at_once_are_told_apart_by_shape_not_by_the_room_last_seen():
+    """0.2.42: on one house two showers ran at once, both bathrooms' humidity rising. The second, right on its own
+    shower's shape, went to the other bathroom's, which had a slow shape of its own nearby: the room someone was seen in
+    last had decided. With one room's humidity only, that room still decides."""
+    book = Book()
+    for u in uses(12, 1.4, 860, 80):
+        book.add(u, ctx("Hall Bath", humid="Hall Bath"))
+    book.regroup()
+    (hall,) = book.fixtures.values()
+    book.rename(hall.id, "Hall Bath Shower")
+    book.set_kind(hall.id, "shower")
+    slow = book.add(uses(1, 1.25, 760, 81, at=10**6)[0], ctx("Primary Bath", humid="Primary Bath"))
+    primary = book.taught(slow.id, None, "Primary Bath Shower", "shower")
+    both = {"room": "Primary Bath", "rooms": "Hall Bath,Primary Bath"}
+    at_once = book.add(uses(1, 1.4, 860, 83, at=3 * 10**6)[0], {**both, "humid": "Hall Bath,Primary Bath"})
+    assert primary.distance(at_once.point) <= 2.5  # (it fits both showers)
+    alone = book.add(uses(1, 1.4, 860, 84, at=4 * 10**6)[0], {**both, "humid": "Primary Bath"})
+    assert at_once.fixture == hall.id
+    assert alone.fixture == primary.id
